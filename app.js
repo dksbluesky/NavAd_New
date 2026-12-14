@@ -1,0 +1,236 @@
+import { windComponents, densityAltitude, flightCategory, bearingDistance } from './logic.js';
+import { initHolding } from './holding.js';
+import { fetchTaf } from './taf.js';
+
+const $ = id => document.getElementById(id);
+const defaults = ['RCTP','RCSS','RCKH','RCMQ','KNZY','KNKX','RJTT','RJAA','RKSS','RKSI'];
+const taiwan = ['RCTP','RCSS','RCKH','RCMQ','RCNN','RCFN','RCYU','RCBS','RCQC','RCKU','RCMT','RCFG','RCDC','RCCM','RCWA'];
+const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+const state = { icao: read('navad-airport', 'RCTP'), cachedName: read('navad-airport-name', null), favorites: read('navad-favorites', defaults), recents: read('navad-recents', []), airport: null, database: null, databasePromise: null, lite: {}, navaids: null, metar: null, taf: null, selectedRunway: null, editFavorites: false, weatherRequest: 0 };
+const cleanIcao = s => String(s || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+const fmt = (n, digits = 0) => Number.isFinite(n) ? n.toFixed(digits) : '—';
+const age = date => date ? `${Math.max(0, Math.floor((Date.now() - date) / 60000))} 分鐘前` : '資料時間未知';
+
+async function loadDatabase() {
+  if (state.database) return state.database;
+  if (!state.databasePromise) {
+    $('navLoading').hidden = false;
+    state.databasePromise = fetch('./database.json').then(r => { if (!r.ok) throw Error(`資料載入失敗 ${r.status}`); return r.json(); }).then(data => {
+      state.database = data;
+      $('navLoading').hidden = true;
+      return data;
+    }).catch(error => { state.databasePromise = null; $('navLoading').textContent = error.message; throw error; });
+  }
+  return state.databasePromise;
+}
+
+function airportName(icao) { return state.database?.find(a => a.code === icao)?.name || (state.cachedName?.code === icao ? state.cachedName.name : '') || (icao === 'RCTP' ? 'TAIWAN TAOYUAN INTL' : ''); }
+function setAirport(code) {
+  state.icao = cleanIcao(code); save('navad-airport', state.icao);
+  state.metar = null; state.taf = null; state.parsed = null;
+  state.recents = [state.icao, ...state.recents.filter(c => c !== state.icao)].slice(0, 8); save('navad-recents', state.recents);
+  state.airport = state.database?.find(a => a.code === state.icao) || null;
+  if (state.airport) { state.cachedName = { code: state.icao, name: state.airport.name }; save('navad-airport-name', state.cachedName); }
+  state.selectedRunway = state.airport?.runways[0] || null;
+  $('airportCode').textContent = $('wxAirport').textContent = state.icao;
+  $('airportName').textContent = airportName(state.icao);
+  $('navAirportName').textContent = `${state.icao} ${airportName(state.icao)}`;
+  renderPicker(); renderWind(); renderNav(); fetchWeather();
+  if ($('picker').open) $('picker').close();
+}
+
+function airportItem(code, name = '', section = '') {
+  const row = document.createElement('div'); row.className = 'airportitem';
+  const pick = document.createElement('button'); pick.type = 'button'; pick.textContent = `${code}  ${name || airportName(code)}`; pick.onclick = () => setAirport(code); row.append(pick);
+  const action = document.createElement('button'); action.type = 'button';
+  if (section === 'favorites' && state.editFavorites) {
+    action.textContent = '刪除'; action.setAttribute('aria-label', `移除 ${code} 最愛`);
+    action.onclick = () => { state.favorites = state.favorites.filter(c => c !== code); save('navad-favorites', state.favorites); renderPicker(); };
+  } else {
+    action.textContent = state.favorites.includes(code) ? '★' : '☆'; action.setAttribute('aria-label', `${state.favorites.includes(code) ? '移除' : '加入'} ${code} 最愛`);
+    action.onclick = () => { state.favorites = state.favorites.includes(code) ? state.favorites.filter(c => c !== code) : [...state.favorites, code]; save('navad-favorites', state.favorites); renderPicker(); };
+  }
+  row.append(action); return row;
+}
+
+function renderPicker() {
+  const query = $('airportSearch').value.trim().toUpperCase();
+  const results = state.database ? state.database.filter(a => a.code.includes(query) || a.name.toUpperCase().includes(query)).slice(0, query ? 80 : 0) : [];
+  $('searchResults').replaceChildren(...results.map(a => airportItem(a.code, a.name)));
+  $('favorites').replaceChildren(...state.favorites.map(c => airportItem(c, '', 'favorites')));
+  $('recents').replaceChildren(...state.recents.map(c => airportItem(c)));
+  $('taiwan').replaceChildren(...taiwan.map(c => airportItem(c)));
+}
+
+async function openPicker() {
+  $('picker').showModal(); renderPicker(); $('airportSearch').focus();
+  try { await loadDatabase(); renderPicker(); } catch { $('searchResults').textContent = '機場資料暫時無法載入'; }
+}
+
+function rawText(record, kind) { return record?.rawOb || record?.rawTAF || record?.rawTaf || record?.raw || (kind === 'taf' && typeof record === 'string' ? record : ''); }
+async function fetchAviation(kind, icao) {
+  const url = `https://aviationweather.gov/api/data/${kind}?ids=${icao}&format=json${kind === 'metar' ? '&hours=2' : ''}`;
+  const routes = [url, `https://corsproxy.io/?${encodeURIComponent(url)}`, `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`];
+  for (const route of routes) {
+    try {
+      const response = await fetch(route, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+      if (!response.ok) continue;
+      const data = await response.json();
+      if (Array.isArray(data) && rawText(data[0], kind)) return data[0];
+    } catch { /* try the next route */ }
+  }
+  if (kind === 'metar') {
+    try {
+      const response = await fetch(`https://metar.vatsim.net/metar.php?id=${icao}`, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+      const raw = (await response.text()).trim().replace(/^(METAR|SPECI)\s+/, '');
+      if (response.ok && raw.startsWith(icao)) return { rawOb: raw };
+    } catch { /* no METAR */ }
+  }
+  return null;
+}
+
+function parseMetar(raw, record) {
+  const wind = raw.match(/\b(\d{3}|VRB)(\d{2,3})(?:G\d{2,3})?KT\b/);
+  const qnh = raw.match(/\bQ(\d{4})\b/);
+  const altimeter = raw.match(/\bA(\d{4})\b/);
+  const temp = raw.match(/\b(M?\d{2})\/(M?\d{2}|\/{2})\b/);
+  const parseTemp = s => s?.startsWith('M') ? -Number(s.slice(1)) : Number(s);
+  const vis = raw.match(/\b(P?\d+(?:\/\d+)?|\d+ \d+\/\d+|M\d+\/\d+)SM\b/);
+  const visMiles = vis ? vis[1].replace(/^[PM]/, '').split(' ').reduce((sum, part) => { const [a,b] = part.split('/'); return sum + Number(a) / (b ? Number(b) : 1); }, 0) : (raw.includes('9999') ? 6.2 : null);
+  const clouds = [...raw.matchAll(/\b(FEW|SCT|BKN|OVC|VV)(\d{3})\b/g)];
+  const ceiling = Math.min(...clouds.filter(m => ['BKN','OVC','VV'].includes(m[1])).map(m => Number(m[2]) * 100));
+  const time = raw.match(/\b(\d{2})(\d{2})(\d{2})Z\b/);
+  let observed = null;
+  if (time) {
+    const now = new Date(); observed = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), Number(time[1]), Number(time[2]), Number(time[3]));
+    if (observed > Date.now() + 86400000) observed = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, Number(time[1]), Number(time[2]), Number(time[3]));
+  }
+  return { windFrom: wind && wind[1] !== 'VRB' ? Number(wind[1]) : null, windSpeed: wind ? Number(wind[2]) : null,
+    qnh: qnh ? Number(qnh[1]) : altimeter ? Number(altimeter[1]) / 100 * 33.8639 : null,
+    temp: temp ? parseTemp(temp[1]) : null, dew: temp && temp[2] !== '//' ? parseTemp(temp[2]) : null,
+    vis: record?.visib != null && Number.isFinite(Number(record.visib)) ? Number(record.visib) : visMiles,
+    ceiling: Number.isFinite(ceiling) ? ceiling : null,
+    clouds: clouds.map(m => `${m[1]} ${m[2]}`).join(' · ') || '—', observed };
+}
+
+function cell(label, value) { const div = document.createElement('div'); div.className = 'cell'; const small = document.createElement('small'); small.textContent = label; const strong = document.createElement('strong'); strong.textContent = value; div.append(small, strong); return div; }
+function renderWeather() {
+  const raw = rawText(state.metar, 'metar'); const parsed = raw ? parseMetar(raw, state.metar) : null;
+  state.parsed = parsed;
+  $('rawMetar').textContent = raw || '沒有天氣資料';
+  $('rawTaf').textContent = !state.taf ? '載入中…' : state.taf.raw || (state.taf.error === 'no-taf' ? '此機場沒有 TAF' : 'TAF 擷取失敗');
+  $('tafMeta').textContent = state.taf?.raw ? `發布 ${state.taf.issued} · 來源 ${state.taf.source}` : '';
+  $('retryTaf').hidden = state.taf?.error !== 'fetch-failed';
+  $('weatherAge').textContent = parsed ? `觀測 ${age(parsed.observed)} · 更新 ${new Date().toLocaleTimeString('zh-TW')}` : '沒有 METAR';
+  const category = parsed && (parsed.vis != null || parsed.ceiling != null) ? flightCategory(parsed.vis, parsed.ceiling) : '—';
+  $('flightCategory').textContent = category; $('flightCategory').className = `badge ${category}`;
+  $('decodedGrid').hidden = !parsed;
+  if (parsed) {
+    const elevation = state.lite[state.icao]?.elevation_ft;
+    const da = densityAltitude(elevation, parsed.qnh, parsed.temp);
+    $('decodedGrid').replaceChildren(
+      cell('WIND', parsed.windSpeed == null ? '—' : `${parsed.windFrom ?? 'VRB'}° / ${parsed.windSpeed} kt`),
+      cell('VIS', parsed.vis == null ? '—' : `${fmt(parsed.vis, 1)} SM`),
+      cell('QNH', parsed.qnh == null ? '—' : `${fmt(parsed.qnh, 1)} hPa`),
+      cell('TEMP / 露點', parsed.temp == null ? '—' : `${parsed.temp}° / ${parsed.dew ?? '—'}°C`),
+      cell('CLOUD', parsed.clouds), cell('DENSITY ALTITUDE', da == null ? '—' : `${fmt(da)} ft`));
+  }
+  renderWind(); renderNav();
+}
+
+async function fetchWeather() {
+  const request = ++state.weatherRequest, code = state.icao;
+  state.metar = null; state.taf = null; state.parsed = null; $('rawMetar').textContent = $('rawTaf').textContent = '載入中…'; $('tafMeta').textContent = ''; $('retryTaf').hidden = true;
+  renderWind(); renderNav();
+  await Promise.all([
+    fetchAviation('metar', code).then(metar => { if (request === state.weatherRequest) { state.metar = metar; renderWeather(); } }),
+    fetchTaf(code).then(taf => { if (request === state.weatherRequest) { state.taf = taf; renderWeather(); } })
+  ]);
+}
+
+function runwayWind(runway) {
+  const heading = state.lite[state.icao]?.runways?.[runway];
+  return state.parsed?.windFrom == null || state.parsed.windSpeed == null ? null : windComponents(heading, state.parsed.windFrom, state.parsed.windSpeed);
+}
+function windLabel(wind) { if (!wind) return '風資料不足'; return `${wind.headwind < -0.1 ? '尾風' : '迎風'} ${fmt(Math.abs(wind.headwind))} kt · 側風 ${fmt(Math.abs(wind.crosswind))} kt ${wind.crosswind > 0.1 ? '右' : wind.crosswind < -0.1 ? '左' : ''}`; }
+function runwayList() { return state.airport?.runways || Object.keys(state.lite[state.icao]?.runways || {}); }
+function renderWind() {
+  const runways = runwayList(), container = $('windTable'); container.replaceChildren();
+  if (!runways.length) { container.textContent = '沒有跑道資料'; return; }
+  const winds = runways.map(runwayWind); const best = Math.max(...winds.filter(Boolean).map(w => w.headwind));
+  runways.forEach((runway, i) => { const row = document.createElement('div'); row.className = `windrow ${winds[i]?.headwind < -0.1 ? 'tailwind' : winds[i] && Math.abs(winds[i].headwind - best) < .1 ? 'best' : ''}`;
+    row.textContent = `${runway} · ${windLabel(winds[i])}${winds[i] && Math.abs(winds[i].headwind - best) < .1 ? ' · 最佳' : ''}`; container.append(row); });
+}
+
+function parseCsv(text) {
+  const rows = []; let row = [], field = '', quoted = false;
+  for (let i = 0; i < text.length; i++) { const c = text[i];
+    if (c === '"') { if (quoted && text[i+1] === '"') { field += '"'; i++; } else quoted = !quoted; }
+    else if (c === ',' && !quoted) { row.push(field); field = ''; }
+    else if ((c === '\n' || c === '\r') && !quoted) { if (c === '\r' && text[i+1] === '\n') i++; row.push(field); if (row.some(Boolean)) rows.push(row); row = []; field = ''; }
+    else field += c;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  const headers = rows.shift() || []; return rows.map(values => Object.fromEntries(headers.map((h,i) => [h, values[i] || ''])));
+}
+async function loadNavaids() { if (state.navaids) return state.navaids; const r = await fetch('./navaids.csv'); if (!r.ok) throw Error('導航台資料無法載入'); state.navaids = parseCsv(await r.text()).filter(n => /VOR|TACAN/.test(n.type)); return state.navaids; }
+async function enterNav() {
+  try { await Promise.all([loadDatabase(), loadNavaids()]); state.airport = state.database.find(a => a.code === state.icao) || null; state.selectedRunway = state.airport?.runways[0] || null; renderNav(); }
+  catch (e) { $('navLoading').hidden = false; $('navLoading').textContent = e.message; }
+}
+function renderNavaids() {
+  const target = $('navaidsTable'); target.replaceChildren(); const place = state.lite[state.icao];
+  if (!state.navaids || place?.lat == null || place?.lon == null) { target.textContent = '沒有導航台位置資料'; return; }
+  const nearby = state.navaids.map(n => { const lat = Number(n.latitude_deg), lon = Number(n.longitude_deg); if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null; return { ...n, ...bearingDistance(place.lat, place.lon, lat, lon) }; }).filter(Boolean);
+  const associated = nearby.filter(n => n.associated_airport === state.icao).sort((a,b) => a.distance - b.distance);
+  const nearest = nearby.filter(n => n.associated_airport !== state.icao && n.distance <= 50).sort((a,b) => a.distance - b.distance);
+  const selected = [...associated, ...nearest].slice(0, 8);
+  if (!selected.length) { target.textContent = '50 NM 內沒有 VOR / TACAN'; return; }
+  selected.forEach(n => { const row = document.createElement('div'); row.className = 'station'; const isTacan = n.type === 'TACAN';
+    const frequency = isTacan ? n.dme_channel : `${fmt(Number(n.frequency_khz) / 1000, 2)} MHz${n.type === 'VORTAC' && n.dme_channel ? ` / ${n.dme_channel}` : ''}`;
+    row.textContent = `${n.ident} · ${n.name} · ${n.type} · ${frequency || '—'} · ${fmt(n.bearing)}° / ${fmt(n.distance, 1)} NM`; target.append(row); });
+}
+function renderProcedures(kind) {
+  const list = state.airport?.[kind] || [], filter = $('procedureFilter').value.trim().toUpperCase();
+  $(kind === 'sids' ? 'sidSummary' : 'starSummary').textContent = `${kind === 'sids' ? 'SID' : 'STAR'} (${list.length})`;
+  const container = $(kind === 'sids' ? 'sidList' : 'starList'); container.replaceChildren();
+  list.filter(p => p.name.toUpperCase().includes(filter)).forEach(p => { const detail = document.createElement('details'); detail.className = 'procedure'; const summary = document.createElement('summary'); summary.textContent = `${p.name} · ${(p.rwy || []).join(', ') || '全部跑道'} · ${p.transition || '—'}`; detail.append(summary); if (p.path) { const path = document.createElement('p'); path.textContent = p.path; detail.append(path); } container.append(detail); });
+}
+function renderNav() {
+  if (!$('nav').hidden && !state.database) return;
+  $('navAirportName').textContent = `${state.icao} ${airportName(state.icao)}`;
+  const buttons = $('runwayButtons'); buttons.replaceChildren();
+  if (!state.airport) { buttons.textContent = '沒有導航資料'; $('ilsPanel').textContent = '沒有導航資料'; $('navaidsTable').textContent = '沒有導航資料'; return; }
+  const winds = state.airport.runways.map(runwayWind); const best = Math.max(...winds.filter(Boolean).map(w => w.headwind));
+  state.airport.runways.forEach((runway, i) => { const button = document.createElement('button'); button.type = 'button'; button.className = `${runway === state.selectedRunway ? 'selected ' : ''}${winds[i]?.headwind < -.1 ? 'tailwind' : winds[i] && Math.abs(winds[i].headwind-best)<.1 ? 'best' : ''}`;
+    const label = document.createElement('strong'); label.textContent = runway; const sub = document.createElement('small'); sub.textContent = winds[i] ? `${windLabel(winds[i])}${Math.abs(winds[i].headwind-best)<.1 ? ' · 最佳' : ''}` : ''; button.append(label, sub); button.onclick = () => { state.selectedRunway = runway; renderNav(); }; buttons.append(button); });
+  const ils = state.airport.ils_data?.[state.selectedRunway]; const panel = $('ilsPanel'); panel.replaceChildren();
+  if (!ils) panel.textContent = `${state.selectedRunway} · 沒有 ILS`;
+  else { const pair = document.createElement('div'); pair.className = 'ils'; pair.innerHTML = '<div><small>ILS 頻率</small><div class="freq"></div></div><div><small>Course</small><div class="freq course"></div></div>'; pair.querySelector('.freq').textContent = ils.freq; pair.querySelector('.course').textContent = `${ils.crs}°`; const meta = document.createElement('p'); meta.textContent = `${ils.ident} · Glide slope ${ils.gs == null ? '—' : `${ils.gs}°`}`; panel.append(pair, meta); }
+  renderNavaids(); renderProcedures('sids'); renderProcedures('stars');
+}
+
+function route() {
+  const screen = location.hash.slice(2); const active = ['weather','nav','holding'].includes(screen) ? screen : 'weather';
+  ['weather','nav','holding'].forEach(id => { $(id).hidden = id !== active; document.querySelector(`[data-route="${id}"]`).classList.toggle('active', id === active); });
+  $('airportBar').hidden = active === 'holding';
+  if (active === 'nav') enterNav();
+}
+
+$('openPicker').onclick = $('navPick').onclick = openPicker;
+$('closePicker').onclick = () => $('picker').close();
+$('airportSearch').oninput = renderPicker;
+$('editFavorites').onclick = () => { state.editFavorites = !state.editFavorites; $('editFavorites').textContent = state.editFavorites ? '完成' : '編輯'; renderPicker(); };
+$('restoreFavorites').onclick = () => { state.favorites = [...defaults]; save('navad-favorites', state.favorites); renderPicker(); };
+$('refreshWeather').onclick = fetchWeather;
+$('retryTaf').onclick = async () => { $('retryTaf').hidden = true; $('rawTaf').textContent = '載入中…'; const code = state.icao, result = await fetchTaf(code); if (code === state.icao) { state.taf = result; renderWeather(); } };
+$('procedureFilter').oninput = () => { renderProcedures('sids'); renderProcedures('stars'); };
+window.addEventListener('hashchange', route);
+setInterval(() => { if (!document.hidden) fetchWeather(); else $('weatherAge').textContent = state.parsed ? `觀測 ${age(state.parsed.observed)}` : '沒有 METAR'; }, 10 * 60 * 1000);
+setInterval(() => { if (state.parsed) $('weatherAge').textContent = `觀測 ${age(state.parsed.observed)}`; }, 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state.parsed?.observed && Date.now() - state.parsed.observed > 10 * 60 * 1000) fetchWeather(); });
+navigator.serviceWorker?.addEventListener('message', event => { if (event.data?.type === 'DATA_CACHE_FAILED') $('cacheStatus').textContent = '離線資料未快取'; });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+fetch('./airports-lite.json').then(r => r.json()).then(data => { state.lite = data; renderWeather(); }).catch(() => {});
+initHolding(); route(); setAirport(state.icao);

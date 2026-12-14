@@ -1,0 +1,28 @@
+const SHELL = 'navad-shell-v5';
+const DATA = 'navad-data-v1';
+const shellFiles = ['./', './index.html', './style.css', './app.js', './logic.js', './holding.js', './taf.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+self.addEventListener('install', event => event.waitUntil(caches.open(SHELL).then(cache => cache.addAll(shellFiles)).then(() => self.skipWaiting())));
+self.addEventListener('activate', event => event.waitUntil(Promise.all([
+  self.clients.claim(),
+  caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('navad-shell-') && key !== SHELL).map(key => caches.delete(key))))
+])));
+self.addEventListener('fetch', event => {
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin || event.request.method !== 'GET') return;
+  if (url.pathname.endsWith('/database.json')) {
+    event.respondWith((async () => {
+      const cached = await caches.open(DATA).then(cache => cache.match(event.request)).catch(() => null);
+      if (cached) return cached;
+      const response = await fetch(event.request);
+      if (response.ok) {
+        try { await caches.open(DATA).then(cache => cache.put(event.request, response.clone())); }
+        catch { const clients = await self.clients.matchAll(); clients.forEach(client => client.postMessage({ type: 'DATA_CACHE_FAILED' })); }
+      }
+      return response;
+    })());
+    return;
+  }
+  if (shellFiles.some(file => url.pathname.endsWith(file.replace('./', '/'))) || url.pathname.endsWith('/')) {
+    event.respondWith(caches.match(event.request).then(hit => hit || fetch(event.request)));
+  }
+});
