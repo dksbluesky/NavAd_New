@@ -53,6 +53,54 @@ function patternLayer(data) {
   }
   return leaflet.layerGroup(items).addTo(map);
 }
+const windCloudSvg = (opacity = 1) => `<svg width="24" height="16" viewBox="-12 -10 24 16" style="opacity:${opacity}"><path d="M -9 3 Q -11 -1 -5 -3 Q -3 -9 2 -6 Q 9 -7 9 -1 Q 14 2 9 4 Z" fill="#fff" stroke="#80b6dc" stroke-width="1"/></svg>`;
+function navaidColor(type) {
+  if (/VORTAC/i.test(type)) return '#ffffff';
+  if (/TACAN/i.test(type)) return '#f2a541';
+  if (/VOR/i.test(type)) return '#8fd3ff';
+  return '#c6d8e8';
+}
+function navaidLabelText(n) {
+  const type = n.type === 'VOR-DME' ? 'VOR/DME' : n.type;
+  const freq = (n.type === 'TACAN' || n.type === 'DME') ? n.dme_channel
+    : n.type === 'NDB' ? (n.frequency_khz ? `${n.frequency_khz}kHz` : '')
+    : [Number(n.frequency_khz) ? (Number(n.frequency_khz) / 1000).toFixed(2) : '', n.dme_channel].filter(Boolean).join('/');
+  return [n.ident, type, freq].filter(Boolean).join(' ');
+}
+function ensureNavaidLegend() {
+  let el = $('navaidLegend');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'navaidLegend';
+    el.className = 'navaid-legend';
+    el.innerHTML = '<span><i style="background:#f2a541"></i>TACAN</span><span><i style="background:#ffffff"></i>VORTAC</span><span><i style="background:#8fd3ff"></i>VOR</span>';
+    $('patternMap').after(el);
+  }
+  el.hidden = !layers.navaids || $('patternMap').hidden;
+}
+function windLayerItems(place, wind, length) {
+  const speed = wind.speed ?? wind.windSpeed;
+  const dir = wind.direction ?? wind.windFrom;
+  if (speed === 0) {
+    return [leaflet.marker(destination(place.lat, place.lon, 315, length * 0.25), { interactive: false, icon: leaflet.divIcon({ className: 'pattern-wind-label', html: '靜風', iconSize: null }) })];
+  }
+  if (wind.variable || !Number.isFinite(dir)) {
+    const label = `風向不定 VRB${Number.isFinite(speed) ? ` ${speed} kt` : ''}`;
+    return [leaflet.marker(destination(place.lat, place.lon, 315, length * 0.25), { interactive: false, icon: leaflet.divIcon({ className: 'pattern-wind-label', html: label, iconSize: null }) })];
+  }
+  const items = [];
+  const count = Math.min(3, Math.max(1, Math.round((speed || 0) / 5)));
+  for (let i = 0; i < count; i++) {
+    const d = length * (1.64 - i * 0.14);
+    items.push(leaflet.marker(destination(place.lat, place.lon, dir, d), { interactive: false, icon: leaflet.divIcon({ className: 'pattern-wind-cloud', html: windCloudSvg(1), iconSize: [24, 16], iconAnchor: [12, 8] }) }));
+  }
+  if (Number.isFinite(wind.gust) && wind.gust > speed) {
+    items.push(leaflet.marker(destination(place.lat, place.lon, dir, length * 1.22), { interactive: false, icon: leaflet.divIcon({ className: 'pattern-wind-cloud', html: windCloudSvg(0.5), iconSize: [24, 16], iconAnchor: [12, 8] }) }));
+  }
+  const label = `${String(Math.round(dir)).padStart(3, '0')}° ${speed}${wind.gust ? `G${wind.gust}` : ''} kt`;
+  items.push(leaflet.marker(destination(place.lat, place.lon, dir, length * 1.58), { interactive: false, icon: leaflet.divIcon({ className: 'pattern-wind-label', html: `<span>${label}</span>`, iconSize: [0, 0], iconAnchor: [0, 0] }) }));
+  return items;
+}
 async function updateMap(data, reset=false) {
   if (!$('trafficPattern').open || !data) return;
   try {
@@ -67,9 +115,21 @@ async function updateMap(data, reset=false) {
     const {geometry,place,heading,wind,nearby,ils}=data;
     if (layers.pattern) layerGroups.pattern=patternLayer(data);
     if (layers.ils) { const end=destination(place.lat,place.lon,heading+180,8); layerGroups.ils=leaflet.layerGroup([leaflet.polyline([[place.lat,place.lon],end],{color:'#f2a541',dashArray:'7 5'}),leaflet.marker(end).bindPopup('ILS final '+(ils?.freq||'—'))]).addTo(map); }
-    if (layers.navaids) layerGroups.navaids=leaflet.layerGroup(nearby.map(n=>leaflet.circleMarker([Number(n.latitude_deg),Number(n.longitude_deg)],{radius:5,color:'#80b6dc'}).bindPopup(n.ident+' · '+n.type))).addTo(map);
-    if (layers.wind && wind?.windFrom != null) { const from=destination(place.lat,place.lon,wind.windFrom,3); layerGroups.wind=leaflet.layerGroup([leaflet.polyline([from,[place.lat,place.lon]],{color:'#35a852',dashArray:'3 5'})]).addTo(map); }
+    if (layers.navaids) {
+      const navaidItems = [], placed = [];
+      nearby.filter(n => /VOR|TACAN/i.test(n.type)).forEach(n => {
+        const lat = Number(n.latitude_deg), lon = Number(n.longitude_deg), color = navaidColor(n.type), text = navaidLabelText(n);
+        const crowded = placed.some(p => Math.hypot(p.lat - lat, p.lon - lon) < 0.04);
+        placed.push({ lat, lon });
+        const sideClass = crowded ? 'below' : (lat > place.lat + 0.1 && lon >= place.lon) ? 'below' : (lon >= place.lon ? 'left' : 'right');
+        navaidItems.push(leaflet.circleMarker([lat, lon], { radius: 6, color: '#0f4c80', weight: 2, fillColor: color, fillOpacity: 0.95 }).bindPopup(text));
+        navaidItems.push(leaflet.marker([lat, lon], { interactive: false, icon: leaflet.divIcon({ className: `pattern-navaid-label ${sideClass}`, html: `<span>${text}</span>`, iconSize: [0, 0], iconAnchor: [0, 0] }) }));
+      });
+      layerGroups.navaids = leaflet.layerGroup(navaidItems).addTo(map);
+    }
+    if (layers.wind && wind) layerGroups.wind = leaflet.layerGroup(windLayerItems(place, wind, geometry.length)).addTo(map);
     showMap();
+    ensureNavaidLegend();
     const key=data.icao+'/'+data.runway; if(reset||key!==mapKey){map.fitBounds(leaflet.latLngBounds(geometry.points).pad(.5));mapKey=key;}
     setTimeout(()=>map.invalidateSize(),50);
     if(!navigator.onLine)showFallback('離線：顯示 SVG 航線示意圖。');
