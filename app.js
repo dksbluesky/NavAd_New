@@ -334,11 +334,11 @@ navigator.serviceWorker?.addEventListener('message', event => { if (event.data?.
 if ('serviceWorker' in navigator) {
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    const key = 'navad-sw-v10-reloaded';
+    const key = 'navad-sw-v11-reloaded';
     if (reloaded || sessionStorage.getItem(key)) return;
     reloaded = true; sessionStorage.setItem(key, '1'); location.reload();
   });
-  navigator.serviceWorker.register('./sw.js?v=10', { updateViaCache: 'none' }).catch(() => {});
+  navigator.serviceWorker.register('./sw.js?v=11', { updateViaCache: 'none' }).catch(() => {});
 }
 fetch('./airports-lite.json').then(r => r.json()).then(data => { state.lite = data; renderWeather(); }).catch(() => {});
 initHolding(); route(); setAirport(state.icao);

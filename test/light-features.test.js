@@ -40,9 +40,9 @@ test('250 kt and 30 degree bank produce about 1.58 NM radius and 3.16 NM diamete
   assert.ok(windCorrection(0,250,0,20).groundSpeed < 250);
   assert.ok(windCorrection(0,250,90,20).heading > 0);
 });
-test('shell version v10 uses network-first with cache fallback and leaves database cache-first', async () => {
+test('shell version v11 uses network-first with cache fallback and leaves database cache-first', async () => {
   const source = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(source, /navad-shell-v10/);
+  assert.match(source, /navad-shell-v11/);
   assert.ok(!source.split('const shellFiles = ')[1].split(';')[0].includes('database.json'));
   const handlers = {}, cached = { kind:'cached' }, fresh = { ok:true, kind:'network', clone(){return this;} }, put=[];
   const cache = { match:async()=>cached, put:async(request,response)=>put.push(response) };
