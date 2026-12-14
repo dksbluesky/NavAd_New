@@ -9,10 +9,10 @@ test('wind stream uses three separate positions before the airport center', () =
 });
 
 test('no BKN, OVC or VV reports an explanatory ceiling', () => {
-  assert.equal(ceilingLabel({ ceiling: null, clouds: [{ cover: 'SCT' }] }), '雲底 無 ceiling（SCT）');
-  assert.equal(ceilingLabel({ ceiling: null, clouds: [{ cover: 'FEW' }, { cover: 'SCT' }] }), '雲底 無 ceiling（FEW/SCT）');
-  assert.equal(ceilingLabel({ ceiling: null, clouds: [] }), '雲底 無雲');
-  assert.equal(ceilingLabel({ ceiling: 1200 }), '雲底 1,200 ft');
+  assert.equal(ceilingLabel({ ceiling: null, clouds: [{ cover: 'SCT' }] }), 'Ceiling 無 ceiling（SCT）');
+  assert.equal(ceilingLabel({ ceiling: null, clouds: [{ cover: 'FEW' }, { cover: 'SCT' }] }), 'Ceiling 無 ceiling（FEW/SCT）');
+  assert.equal(ceilingLabel({ ceiling: null, clouds: [] }), 'Ceiling 無雲');
+  assert.equal(ceilingLabel({ ceiling: 1200 }), 'Ceiling 1,200 ft');
 });
 
 test('TAF bar label includes the changes without opening the decoder', () => {

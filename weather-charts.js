@@ -15,9 +15,9 @@ const fmtTime = time => new Date(time).toLocaleString('zh-TW', { timeZone: 'UTC'
 export function cloudY(feet, maxFeet) { return 345 - Math.max(0, Math.min(1, feet / maxFeet)) * 288; }
 export function windCloudDistances(speed) { return Array.from({ length: Math.min(4, Math.max(0, Math.round((speed || 0) / 5))) }, (_, i) => 116 - i * 29); }
 export function ceilingLabel(decoded) {
-  if (decoded?.ceiling != null) return `雲底 ${decoded.ceiling.toLocaleString()} ft`;
+  if (decoded?.ceiling != null) return `Ceiling ${decoded.ceiling.toLocaleString()} ft`;
   const layers = [...new Set((decoded?.clouds || []).map(c => c.cover).filter(c => c === 'FEW' || c === 'SCT'))];
-  return layers.length ? `雲底 無 ceiling（${layers.join('/')}）` : '雲底 無雲';
+  return layers.length ? `Ceiling 無 ceiling（${layers.join('/')}）` : 'Ceiling 無雲';
 }
 export function tafBarLabel(group) {
   const wind = group.conditions.wind?.label || '';
@@ -67,17 +67,17 @@ export function renderWindChart(svg, heading, wind) {
     text(svg, cx + px*40, cy + 4 + py*40, `${Math.round(heading)}°`, 14, 'middle');
   }
   clouds.forEach(c => cloud(svg, c.x, c.y, .30, c.color, c.opacity));
-  const label = !wind ? '風向不定或無資料'
+  const label = !wind ? 'Wind 無資料'
     : wind.speed === 0 ? '靜風'
-    : wind.variable || !Number.isFinite(wind.direction) ? '風向不定 VRB'
-    : `風自 ${String(wind.direction).padStart(3,'0')}° ${wind.speed}${wind.gust ? `G${wind.gust}` : ''} kt`;
+    : wind.variable || !Number.isFinite(wind.direction) ? 'Wind 不定 VRB'
+    : `Wind ${String(wind.direction).padStart(3,'0')}° ${wind.speed}${wind.gust ? `G${wind.gust}` : ''} kt`;
   text(svg, cx, 342, label, 13, 'middle');
 }
 export function renderGauge(svg, decoded, category) {
   svg.replaceChildren(); add(svg, 'rect', { x: 1, y: 1, width: 358, height: 128, rx: 16, fill: '#155a94' });
   const colors = ['#35a852','#6db4eb','#c0392b','#8c2d88']; ['VFR','MVFR','IFR','LIFR'].forEach((label,i) => { add(svg, 'rect', { x: 18+i*81, y: 31, width: 75, height: 18, rx: 4, fill: colors[i] }); text(svg, 55+i*81, 25, label, 11, 'middle'); });
   const i = ['VFR','MVFR','IFR','LIFR'].indexOf(category); if (i >= 0) add(svg, 'circle', { cx: 55+i*81, cy: 57, r: 6, fill: '#ffffff' });
-  text(svg, 18, 82, `能見度 ${decoded?.visibility?.label || '—'}`, 13); text(svg, 18, 105, ceilingLabel(decoded), 13);
+  text(svg, 18, 82, `Visibility ${decoded?.visibility?.label || '—'}`, 13); text(svg, 18, 105, ceilingLabel(decoded), 13);
 }
 export function renderTafTimeline(svg, forecast) {
   svg.replaceChildren(); const { validity, groups } = forecast; if (!validity) return;

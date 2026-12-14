@@ -211,7 +211,7 @@ function runwayWind(runway) {
   const heading = state.lite[state.icao]?.runways?.[runway];
   return state.parsed?.windFrom == null || state.parsed.windSpeed == null ? null : windComponents(heading, state.parsed.windFrom, state.parsed.windSpeed);
 }
-function windLabel(wind) { if (!wind) return '風資料不足'; return `${wind.headwind < -0.1 ? '尾風' : '迎風'} ${fmt(Math.abs(wind.headwind))} kt · 側風 ${fmt(Math.abs(wind.crosswind))} kt ${wind.crosswind > 0.1 ? '右' : wind.crosswind < -0.1 ? '左' : ''}`; }
+function windLabel(wind) { if (!wind) return 'Wind 資料不足'; return `${wind.headwind < -0.1 ? 'Tailwind' : 'Headwind'} ${fmt(Math.abs(wind.headwind))} kt · Crosswind ${fmt(Math.abs(wind.crosswind))} kt ${wind.crosswind > 0.1 ? '右' : wind.crosswind < -0.1 ? '左' : ''}`; }
 function runwayList() { return state.airport?.runways || Object.keys(state.lite[state.icao]?.runways || {}); }
 function reciprocalRunway(runway) {
   const m = String(runway || '').match(/^(\d{2})([LRC]?)$/);
@@ -221,17 +221,17 @@ function reciprocalRunway(runway) {
   return `${String(num).padStart(2, '0')}${suffix}`;
 }
 function compassWindText(rwy, w) {
-  const dir = w.headwind < -0.1 ? '順風' : '頂風';
-  const cross = `側風 ${fmt(Math.abs(w.crosswind))} kt${w.crosswind > 0.1 ? ' 右' : w.crosswind < -0.1 ? ' 左' : ''}`;
+  const dir = w.headwind < -0.1 ? 'Tailwind' : 'Headwind';
+  const cross = `Crosswind ${fmt(Math.abs(w.crosswind))} kt${w.crosswind > 0.1 ? ' 右' : w.crosswind < -0.1 ? ' 左' : ''}`;
   return `RWY ${rwy} ${dir} ${fmt(Math.abs(w.headwind))} kt · ${cross}`;
 }
 function renderWind() {
   const all = runwayList(), runway = state.selectedRunway || all[0], heading = state.lite[state.icao]?.runways?.[runway];
   renderWindChart($('windDiagram'), heading, state.decoded?.wind);
   const w = state.decoded?.wind;
-  if (!w) { $('windComponents').textContent = '風資料不足'; return; }
+  if (!w) { $('windComponents').textContent = 'Wind 資料不足'; return; }
   if (w.speed === 0) { $('windComponents').textContent = '靜風'; return; }
-  if (w.variable || state.parsed?.windFrom == null) { $('windComponents').textContent = '風向不定 VRB'; return; }
+  if (w.variable || state.parsed?.windFrom == null) { $('windComponents').textContent = 'Wind 不定 VRB'; return; }
   const opp = reciprocalRunway(runway);
   const pair = [runway, opp].filter((r, i, arr) => r && arr.indexOf(r) === i && state.lite[state.icao]?.runways?.[r] != null);
   $('windComponents').textContent = pair.length
@@ -334,11 +334,11 @@ navigator.serviceWorker?.addEventListener('message', event => { if (event.data?.
 if ('serviceWorker' in navigator) {
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    const key = 'navad-sw-v9-reloaded';
+    const key = 'navad-sw-v10-reloaded';
     if (reloaded || sessionStorage.getItem(key)) return;
     reloaded = true; sessionStorage.setItem(key, '1'); location.reload();
   });
-  navigator.serviceWorker.register('./sw.js?v=9', { updateViaCache: 'none' }).catch(() => {});
+  navigator.serviceWorker.register('./sw.js?v=10', { updateViaCache: 'none' }).catch(() => {});
 }
 fetch('./airports-lite.json').then(r => r.json()).then(data => { state.lite = data; renderWeather(); }).catch(() => {});
 initHolding(); route(); setAirport(state.icao);

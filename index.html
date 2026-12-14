@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#2f7fc4"><meta name="apple-mobile-web-app-capable" content="yes">
   <title>NavAd New</title><link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" href="icons/icon-192.png"><link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"><link rel="stylesheet" href="style.css?v=9">
+  <link rel="apple-touch-icon" href="icons/icon-192-v2.png"><link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192-v2.png"><link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <header class="top"><strong>NAVAD <span>NEW</span></strong><small id="cacheStatus" role="status"></small></header>
@@ -12,7 +12,7 @@
     <section id="airportBar" class="panel"><div class="row"><div><small>機場</small><h1 id="airportCode">RCTP</h1><div id="airportName">台灣桃園國際機場</div></div><button id="openPicker" type="button">選擇機場</button></div></section>
     <section id="weather" class="screen">
       <div class="panel"><div class="row"><h2>METAR</h2><button id="refreshWeather" type="button">更新</button></div><div class="row"><span id="wxAirport" class="large">RCTP</span><span id="flightCategory" class="badge">—</span></div><small id="weatherAge">尚未更新</small><p id="rawMetar" class="raw">載入中…</p><div id="decodedGrid" class="grid six summary-grid"></div>
-        <div id="weatherVisuals" hidden><section class="viz"><h3>雲層高度</h3><svg id="cloudDiagram" viewBox="0 0 360 400" role="img" aria-label="雲層高度圖"></svg></section><section class="viz"><h3>跑道與風向</h3><svg id="windDiagram" viewBox="0 0 360 360" role="img" aria-label="跑道風向圖"></svg><p id="windComponents" class="wind-components">風資料不足</p></section><section class="viz"><h3>飛行類別參考</h3><svg id="visibilityGauge" viewBox="0 0 360 130" role="img" aria-label="能見度和雲底高度參考尺"></svg></section></div>
+        <div id="weatherVisuals" hidden><section class="viz"><h3>雲層高度</h3><svg id="cloudDiagram" viewBox="0 0 360 400" role="img" aria-label="雲層高度圖"></svg></section><section class="viz"><h3>跑道與 Wind</h3><svg id="windDiagram" viewBox="0 0 360 360" role="img" aria-label="Runway Wind"></svg><p id="windComponents" class="wind-components">Wind 資料不足</p></section><section class="viz"><h3>飛行類別參考</h3><svg id="visibilityGauge" viewBox="0 0 360 130" role="img" aria-label="Visibility and Ceiling"></svg></section></div>
         <details id="metarDecoder" class="decoder"><summary>METAR 詞組說明</summary><div id="metarDecoded"></div></details></div>
       <div class="panel"><h2>TAF</h2><small id="tafMeta"></small><p id="rawTaf" class="raw">載入中…</p><button id="retryTaf" type="button" hidden>重試 TAF</button><svg id="tafTimeline" viewBox="0 0 360 245" role="img" aria-label="TAF 變化時間線" hidden></svg><details id="tafDecoder" class="decoder"><summary>TAF 變化解說</summary><div id="tafDecoded"></div></details></div>
     </section>
@@ -31,7 +31,7 @@
       <div id="quizPanel" class="panel" hidden><h2>測驗</h2><p id="quizPrompt"></p><div class="choices"><button data-answer="Direct">Direct</button><button data-answer="Parallel">Parallel</button><button data-answer="Teardrop">Teardrop</button></div><p id="quizResult" aria-live="polite"></p><p id="quizScore"></p></div>
     </section>
   </main>
-  <nav class="tabs" aria-label="主選單"><a href="#/weather" data-route="weather">天氣</a><a href="#/nav" data-route="nav">導航</a><a href="#/holding" data-route="holding">Holding</a></nav>
+  <nav class="tabs" aria-label="主選單"><a href="#/weather" data-route="weather">Weather</a><a href="#/nav" data-route="nav">Navigation</a><a href="#/holding" data-route="holding">Holding</a></nav>
   <dialog id="picker"><div class="row"><h2>選擇機場</h2><button id="closePicker" type="button">關閉</button></div><input id="airportSearch" placeholder="ICAO 或機場名稱" aria-label="搜尋機場"><div id="searchResults"></div><div class="row"><h3>我的最愛</h3><button id="editFavorites" type="button">編輯</button></div><div id="favorites"></div><button id="restoreFavorites" type="button">還原預設</button><h3>最近使用</h3><div id="recents"></div><h3>台灣機場</h3><div id="taiwan"></div></dialog>
   <script type="module" src="app.js"></script>
 </body>
