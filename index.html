@@ -2,18 +2,20 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#0b0e11"><meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#2f7fc4"><meta name="apple-mobile-web-app-capable" content="yes">
   <title>NavAd New</title><link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" href="icons/icon-192.png"><link rel="stylesheet" href="style.css">
+  <link rel="apple-touch-icon" href="icons/icon-192.png"><link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"><link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top"><strong>NAVAD <span>NEW</span></strong><small id="cacheStatus" role="status"></small></header>
   <main>
     <section id="airportBar" class="panel"><div class="row"><div><small>機場</small><h1 id="airportCode">RCTP</h1><div id="airportName">台灣桃園國際機場</div></div><button id="openPicker" type="button">選擇機場</button></div></section>
     <section id="weather" class="screen">
-      <div class="panel"><div class="row"><h2>METAR</h2><button id="refreshWeather" type="button">更新</button></div><div class="row"><span id="wxAirport" class="large">RCTP</span><span id="flightCategory" class="badge">—</span></div><small id="weatherAge">尚未更新</small><p id="rawMetar" class="raw">載入中…</p><div id="decodedGrid" class="grid six"></div></div>
+      <div class="panel"><div class="row"><h2>METAR</h2><button id="refreshWeather" type="button">更新</button></div><div class="row"><span id="wxAirport" class="large">RCTP</span><span id="flightCategory" class="badge">—</span></div><small id="weatherAge">尚未更新</small><p id="rawMetar" class="raw">載入中…</p><div id="decodedGrid" class="grid six summary-grid"></div>
+        <div id="weatherVisuals" hidden><section class="viz"><h3>雲層高度</h3><svg id="cloudDiagram" viewBox="0 0 360 400" role="img" aria-label="雲層高度圖"></svg></section><section class="viz"><h3>跑道與風向</h3><svg id="windDiagram" viewBox="0 0 360 360" role="img" aria-label="跑道風向圖"></svg></section><section class="viz"><h3>飛行類別參考</h3><svg id="visibilityGauge" viewBox="0 0 360 130" role="img" aria-label="能見度和雲底高度參考尺"></svg></section></div>
+        <details id="metarDecoder" class="decoder" open><summary>METAR 詞組說明</summary><div id="metarDecoded"></div></details></div>
       <div class="panel"><h2>跑道風</h2><div id="windTable">載入中…</div></div>
-      <div class="panel"><h2>TAF</h2><small id="tafMeta"></small><p id="rawTaf" class="raw">載入中…</p><button id="retryTaf" type="button" hidden>重試 TAF</button></div>
+      <div class="panel"><h2>TAF</h2><small id="tafMeta"></small><p id="rawTaf" class="raw">載入中…</p><button id="retryTaf" type="button" hidden>重試 TAF</button><svg id="tafTimeline" viewBox="0 0 360 245" role="img" aria-label="TAF 變化時間線" hidden></svg><details id="tafDecoder" class="decoder"><summary>TAF 變化解說</summary><div id="tafDecoded"></div></details></div>
     </section>
     <section id="nav" class="screen" hidden>
       <div class="panel"><h2>1 · 選擇機場</h2><p id="navAirportName"></p><button id="navPick" type="button">選擇機場</button></div>
@@ -22,7 +24,8 @@
         <div class="panel"><h2>2 · 選擇跑道</h2><div id="runwayButtons" class="runways"></div></div>
         <div class="panel"><h2>3 · 輸入資料</h2><div id="ilsPanel"></div></div>
         <div class="panel"><h2>VOR / TACAN</h2><p class="note">導航台是固定位置，並非對準跑道</p><div id="navaidsTable"></div></div>
-        <div class="panel"><p class="note">舊資料週期，僅供參考；飛行前請核對現行航圖。</p><input id="procedureFilter" placeholder="搜尋 SID / STAR" aria-label="搜尋 SID / STAR"><details><summary id="sidSummary">SID (0)</summary><div id="sidList"></div></details><details><summary id="starSummary">STAR (0)</summary><div id="starList"></div></details></div>
+        <div class="panel"><h2>SID / STAR</h2><p class="note">機場程序較多時，可輸入名稱篩選下方清單。</p><input id="procedureFilter" placeholder="篩選 SID / STAR 名稱（例如 ATWAN）" aria-label="篩選 SID / STAR 名稱"><details id="sidDetails"><summary id="sidSummary">SID (0)</summary><div id="sidList"></div></details><details id="starDetails"><summary id="starSummary">STAR (0)</summary><div id="starList"></div></details></div>
+        <details id="trafficPattern" class="panel"><summary>Traffic Pattern · 航線參考</summary><div class="pattern-controls"><div class="choices" role="group" aria-label="航線方向"><button id="patternLeft" type="button" aria-pressed="true">LEFT Traffic</button><button id="patternRight" type="button" aria-pressed="false">RIGHT Traffic</button></div><label>TAS <input id="patternTas" type="number" inputmode="numeric" min="120" max="350" value="250"> kt</label></div><p id="patternInfo" class="note"></p><svg id="patternCompass" viewBox="0 0 360 360" role="img" aria-label="跑道羅盤"></svg><svg id="patternSchematic" viewBox="0 0 360 360" role="img" aria-label="航線示意圖"></svg><div class="pattern-layers"><label><input type="checkbox" data-layer="pattern" checked> Pattern</label><label><input type="checkbox" data-layer="ils"> ILS final</label><label><input type="checkbox" data-layer="navaids"> Navaids</label><label><input type="checkbox" data-layer="wind"> Wind</label></div><div id="patternMap" role="img" aria-label="航線地圖"></div><p id="patternMapStatus" class="note">展開後載入地圖；若無法載入，可使用上方示意圖。</p><button id="patternReset" type="button">重設地圖視角</button><div id="patternLegs"></div></details>
       </div>
     </section>
     <section id="holding" class="screen" hidden>

@@ -2,6 +2,9 @@ import { windComponents, densityAltitude, flightCategory, bearingDistance } from
 import { initHolding } from './holding.js';
 import { fetchTaf } from './taf.js';
 import { raceWeather } from './weather-race.js';
+import { decodeMetar, tafGroupWindows } from './weather-decode.js';
+import { renderCloudChart, renderWindChart, renderGauge, renderTafTimeline } from './weather-charts.js';
+import { initPattern, updatePattern } from './pattern-ui.js';
 
 const $ = id => document.getElementById(id);
 const defaults = ['RCTP','RCSS','RCKH','RCMQ','KNZY','KNKX','RJTT','RJAA','RKSS','RKSI'];
@@ -145,6 +148,7 @@ function renderWeatherMeta() {
 function renderWeather() {
   const raw = rawText(state.metar); const parsed = raw ? parseMetar(raw, state.metar) : null;
   state.parsed = parsed;
+  const decoded = raw ? decodeMetar(raw) : null;
   $('rawMetar').textContent = raw || (state.metarError === 'no-data' ? '沒有天氣資料' : state.metarError ? 'METAR 擷取失敗' : '載入中…');
   $('rawTaf').textContent = state.taf?.raw || (state.tafError === 'no-taf' ? '此機場沒有 TAF' : state.tafError ? 'TAF 擷取失敗' : '載入中…');
   $('retryTaf').hidden = state.tafError !== 'fetch-failed';
@@ -156,11 +160,26 @@ function renderWeather() {
     const elevation = state.lite[state.icao]?.elevation_ft;
     const da = densityAltitude(elevation, parsed.qnh, parsed.temp);
     $('decodedGrid').replaceChildren(
-      cell('WIND', parsed.windSpeed == null ? '—' : `${parsed.windFrom ?? 'VRB'}° / ${parsed.windSpeed} kt`),
-      cell('VIS', parsed.vis == null ? '—' : `${fmt(parsed.vis, 1)} SM`),
-      cell('QNH', parsed.qnh == null ? '—' : `${fmt(parsed.qnh, 1)} hPa`),
+      cell('WIND', decoded?.wind?.label || '—'),
+      cell('VIS', decoded?.visibility?.label || (parsed.vis == null ? '—' : `${fmt(parsed.vis, 1)} SM`)),
+      cell('QNH', decoded?.qnh ? `${fmt(decoded.qnh.hpa, 1)} hPa / ${fmt(decoded.qnh.inhg, 2)} inHg` : '—'),
       cell('TEMP / 露點', parsed.temp == null ? '—' : `${parsed.temp}° / ${parsed.dew ?? '—'}°C`),
       cell('CLOUD', parsed.clouds), cell('DENSITY ALTITUDE', da == null ? '—' : `${fmt(da)} ft`));
+  }
+  $('weatherVisuals').hidden = !decoded;
+  $('metarDecoded').replaceChildren();
+  if (decoded) {
+    decoded.rows.forEach(row => { const p = document.createElement('p'); const code = document.createElement('code'); code.textContent = row.code; p.append(code, document.createTextNode(`  ${row.text}`)); $('metarDecoded').append(p); });
+    const runway = state.selectedRunway || runwayList()[0], heading = state.lite[state.icao]?.runways?.[runway];
+    renderCloudChart($('cloudDiagram'), decoded); renderWindChart($('windDiagram'), heading, decoded.wind); renderGauge($('visibilityGauge'), decoded, category);
+  }
+  const forecast = state.taf?.raw ? tafGroupWindows(state.taf.raw) : null;
+  $('tafTimeline').toggleAttribute('hidden', !forecast?.validity);
+  $('tafDecoded').replaceChildren();
+  if (forecast?.validity) {
+    renderTafTimeline($('tafTimeline'), forecast);
+    forecast.groups.forEach(group => { const section = document.createElement('section'); section.className = 'taf-group'; const title = document.createElement('strong'); title.textContent = `${group.kind}${group.probability ? ` ${group.probability}%` : ''} · ${new Date(group.start).toLocaleString('zh-TW', { timeZone:'UTC', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false })}Z`;
+      section.append(title); group.conditions.rows.forEach(row => { const p = document.createElement('p'); const code = document.createElement('code'); code.textContent = row.code; p.append(code, document.createTextNode(`  ${row.text}`)); section.append(p); }); $('tafDecoded').append(section); });
   }
   renderWind(); renderNav();
 }
@@ -235,7 +254,9 @@ function renderProcedures(kind) {
   const list = state.airport?.[kind] || [], filter = $('procedureFilter').value.trim().toUpperCase();
   $(kind === 'sids' ? 'sidSummary' : 'starSummary').textContent = `${kind === 'sids' ? 'SID' : 'STAR'} (${list.length})`;
   const container = $(kind === 'sids' ? 'sidList' : 'starList'); container.replaceChildren();
-  list.filter(p => p.name.toUpperCase().includes(filter)).forEach(p => { const detail = document.createElement('details'); detail.className = 'procedure'; const summary = document.createElement('summary'); summary.textContent = `${p.name} · ${(p.rwy || []).join(', ') || '全部跑道'} · ${p.transition || '—'}`; detail.append(summary); if (p.path) { const path = document.createElement('p'); path.textContent = p.path; detail.append(path); } container.append(detail); });
+  const matches = list.filter(p => `${p.name} ${p.transition || ''}`.toUpperCase().includes(filter));
+  matches.forEach(p => { const detail = document.createElement('details'); detail.className = 'procedure'; detail.open = !!filter; const summary = document.createElement('summary'); summary.textContent = `${p.name} · ${(p.rwy || []).join(', ') || '全部跑道'} · ${p.transition || '—'}`; detail.append(summary); if (p.path) { const path = document.createElement('p'); path.textContent = p.path; detail.append(path); } container.append(detail); });
+  $(kind === 'sids' ? 'sidDetails' : 'starDetails').open = !!filter && matches.length > 0;
 }
 function renderNav() {
   if (!$('nav').hidden && !state.database) return;
@@ -249,6 +270,7 @@ function renderNav() {
   if (!ils) panel.textContent = `${state.selectedRunway} · 沒有 ILS`;
   else { const pair = document.createElement('div'); pair.className = 'ils'; pair.innerHTML = '<div><small>ILS 頻率</small><div class="freq"></div></div><div><small>Course</small><div class="freq course"></div></div>'; pair.querySelector('.freq').textContent = ils.freq; pair.querySelector('.course').textContent = `${ils.crs}°`; const meta = document.createElement('p'); meta.textContent = `${ils.ident} · Glide slope ${ils.gs == null ? '—' : `${ils.gs}°`}`; panel.append(pair, meta); }
   renderNavaids(); renderProcedures('sids'); renderProcedures('stars');
+  updatePattern();
 }
 
 function route() {
@@ -274,11 +296,21 @@ $('retryTaf').onclick = async () => {
   renderWeather();
 };
 $('procedureFilter').oninput = () => { renderProcedures('sids'); renderProcedures('stars'); };
+['metarDecoder','tafDecoder'].forEach(id => { const detail = $(id); detail.open = read(`navad-${id}-open`, id === 'metarDecoder'); detail.ontoggle = () => save(`navad-${id}-open`, detail.open); });
+initPattern(() => { const place = state.lite[state.icao]; const nearby = (state.navaids || []).filter(n => Number.isFinite(Number(n.latitude_deg)) && Number.isFinite(Number(n.longitude_deg)) && place && bearingDistance(place.lat, place.lon, Number(n.latitude_deg), Number(n.longitude_deg)).distance <= 50).sort((a,b) => bearingDistance(place.lat,place.lon,Number(a.latitude_deg),Number(a.longitude_deg)).distance - bearingDistance(place.lat,place.lon,Number(b.latitude_deg),Number(b.longitude_deg)).distance); const variation = nearby.map(n => n.magnetic_variation_deg === '' ? NaN : Number(n.magnetic_variation_deg)).find(Number.isFinite); return { icao: state.icao, runway: state.selectedRunway, place, wind: state.parsed, nearby: nearby.slice(0,12), variation, ils: state.airport?.ils_data?.[state.selectedRunway] }; });
 window.addEventListener('hashchange', route);
-setInterval(() => { if (!document.hidden) fetchWeather(); }, 10 * 60 * 1000);
+setInterval(() => { if (!document.hidden && !($('weather').hidden)) fetchWeather(); }, 5 * 60 * 1000);
 setInterval(renderWeatherMeta, 60 * 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - (state.metarSavedAt || 0) > 10 * 60 * 1000) fetchWeather(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('weather').hidden && Date.now() - (state.metarSavedAt || 0) > 5 * 60 * 1000) fetchWeather(); });
 navigator.serviceWorker?.addEventListener('message', event => { if (event.data?.type === 'DATA_CACHE_FAILED') $('cacheStatus').textContent = '離線資料未快取'; });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    const key = 'navad-sw-v8-reloaded';
+    if (reloaded || sessionStorage.getItem(key)) return;
+    reloaded = true; sessionStorage.setItem(key, '1'); location.reload();
+  });
+  navigator.serviceWorker.register('./sw.js?v=8', { updateViaCache: 'none' }).catch(() => {});
+}
 fetch('./airports-lite.json').then(r => r.json()).then(data => { state.lite = data; renderWeather(); }).catch(() => {});
 initHolding(); route(); setAirport(state.icao);

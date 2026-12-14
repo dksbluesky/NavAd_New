@@ -1,6 +1,6 @@
-const SHELL = 'navad-shell-v7';
+const SHELL = 'navad-shell-v8';
 const DATA = 'navad-data-v1';
-const shellFiles = ['./', './index.html', './style.css', './app.js', './logic.js', './holding.js', './taf.js', './weather-race.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+const shellFiles = ['./', './index.html', './style.css', './app.js', './logic.js', './holding.js', './taf.js', './weather-race.js', './weather-decode.js', './weather-charts.js', './pattern.js', './pattern-ui.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', event => event.waitUntil(caches.open(SHELL).then(cache => cache.addAll(shellFiles)).then(() => self.skipWaiting())));
 self.addEventListener('activate', event => event.waitUntil(Promise.all([
   self.clients.claim(),
@@ -23,6 +23,17 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (shellFiles.some(file => url.pathname.endsWith(file.replace('./', '/'))) || url.pathname.endsWith('/')) {
-    event.respondWith(caches.match(event.request).then(hit => hit || fetch(event.request)));
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(event.request);
+        if (response.ok) {
+          try { await caches.open(SHELL).then(cache => cache.put(event.request, response.clone())); }
+          catch { /* online shell still works if storage is unavailable */ }
+        }
+        return response;
+      } catch {
+        return await caches.match(event.request) || Response.error();
+      }
+    })());
   }
 });
