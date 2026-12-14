@@ -16,7 +16,7 @@ The three source files were copied from the public `dksbluesky/pilot-s-tools` re
 
 ## Weather source
 
-The exact METAR route from `pocket-metar/app.js`: `https://aviationweather.gov/api/data/metar?ids={ICAO}&format=json&hours=2`, then the same URL through `https://corsproxy.io/?{encoded_url}`, then through `https://api.allorigins.win/raw?url={encoded_url}`, then `https://metar.vatsim.net/metar.php?id={ICAO}`. VATSIM provides METAR only. TAF tries the AviationWeather TAF endpoint through those two proxies, NOAA tgftp plain text directly and through the same proxies, then both sources through the no-key public `proxy.cors.dev` service. Each route has a four-second timeout and one retry. The UI shows the TAF issue time and serving source. API requests are never cached.
+The exact METAR URLs from `pocket-metar/app.js` are used: `https://aviationweather.gov/api/data/metar?ids={ICAO}&format=json&hours=2`, that URL through `https://corsproxy.io/?{encoded_url}`, through `https://api.allorigins.win/raw?url={encoded_url}`, and `https://metar.vatsim.net/metar.php?id={ICAO}`. All four start together; the first valid response wins within an eight-second overall deadline. VATSIM provides METAR only. TAF races the AviationWeather TAF endpoint through those two proxies, NOAA tgftp plain text directly and through the same proxies, then both sources through the no-key public `proxy.cors.dev` service. Its overall deadline is ten seconds. Losing requests are aborted. The UI shows each product's source and age, and saves the last successful reports per airport locally for immediate display on the next visit. API requests are never cached by the service worker.
 
 ## Holding discrepancy
 

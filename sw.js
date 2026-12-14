@@ -1,6 +1,6 @@
-const SHELL = 'navad-shell-v5';
+const SHELL = 'navad-shell-v7';
 const DATA = 'navad-data-v1';
-const shellFiles = ['./', './index.html', './style.css', './app.js', './logic.js', './holding.js', './taf.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+const shellFiles = ['./', './index.html', './style.css', './app.js', './logic.js', './holding.js', './taf.js', './weather-race.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 self.addEventListener('install', event => event.waitUntil(caches.open(SHELL).then(cache => cache.addAll(shellFiles)).then(() => self.skipWaiting())));
 self.addEventListener('activate', event => event.waitUntil(Promise.all([
   self.clients.claim(),

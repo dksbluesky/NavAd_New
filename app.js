@@ -1,6 +1,7 @@
 import { windComponents, densityAltitude, flightCategory, bearingDistance } from './logic.js';
 import { initHolding } from './holding.js';
 import { fetchTaf } from './taf.js';
+import { raceWeather } from './weather-race.js';
 
 const $ = id => document.getElementById(id);
 const defaults = ['RCTP','RCSS','RCKH','RCMQ','KNZY','KNKX','RJTT','RJAA','RKSS','RKSI'];
@@ -8,6 +9,8 @@ const taiwan = ['RCTP','RCSS','RCKH','RCMQ','RCNN','RCFN','RCYU','RCBS','RCQC','
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 const state = { icao: read('navad-airport', 'RCTP'), cachedName: read('navad-airport-name', null), favorites: read('navad-favorites', defaults), recents: read('navad-recents', []), airport: null, database: null, databasePromise: null, lite: {}, navaids: null, metar: null, taf: null, selectedRunway: null, editFavorites: false, weatherRequest: 0 };
+state.metarError = state.tafError = null;
+state.weatherAbort = null;
 const cleanIcao = s => String(s || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
 const fmt = (n, digits = 0) => Number.isFinite(n) ? n.toFixed(digits) : '—';
 const age = date => date ? `${Math.max(0, Math.floor((Date.now() - date) / 60000))} 分鐘前` : '資料時間未知';
@@ -26,9 +29,28 @@ async function loadDatabase() {
 }
 
 function airportName(icao) { return state.database?.find(a => a.code === icao)?.name || (state.cachedName?.code === icao ? state.cachedName.name : '') || (icao === 'RCTP' ? 'TAIWAN TAOYUAN INTL' : ''); }
+function restoreWeather(code) {
+  const cached = read(`navad-weather-${code}`, {});
+  state.metar = cached.metar?.record || null;
+  state.metarSource = cached.metar?.source || null;
+  state.metarSavedAt = cached.metar?.savedAt || null;
+  state.metarIsCached = !!state.metar;
+  state.taf = cached.taf?.data || null;
+  state.tafSavedAt = cached.taf?.savedAt || null;
+  state.tafIsCached = !!state.taf;
+  state.metarError = state.tafError = null;
+}
+function saveWeatherPart(code, kind, data) {
+  try {
+    const key = `navad-weather-${code}`;
+    const cached = read(key, {});
+    cached[kind] = { ...(kind === 'metar' ? { record: data.record, source: data.source } : { data }), savedAt: Date.now() };
+    localStorage.setItem(key, JSON.stringify(cached));
+  } catch { /* weather remains usable when local storage is full or unavailable */ }
+}
 function setAirport(code) {
   state.icao = cleanIcao(code); save('navad-airport', state.icao);
-  state.metar = null; state.taf = null; state.parsed = null;
+  restoreWeather(state.icao);
   state.recents = [state.icao, ...state.recents.filter(c => c !== state.icao)].slice(0, 8); save('navad-recents', state.recents);
   state.airport = state.database?.find(a => a.code === state.icao) || null;
   if (state.airport) { state.cachedName = { code: state.icao, name: state.airport.name }; save('navad-airport-name', state.cachedName); }
@@ -36,7 +58,7 @@ function setAirport(code) {
   $('airportCode').textContent = $('wxAirport').textContent = state.icao;
   $('airportName').textContent = airportName(state.icao);
   $('navAirportName').textContent = `${state.icao} ${airportName(state.icao)}`;
-  renderPicker(); renderWind(); renderNav(); fetchWeather();
+  renderPicker(); renderWeather(); fetchWeather();
   if ($('picker').open) $('picker').close();
 }
 
@@ -68,26 +90,24 @@ async function openPicker() {
   try { await loadDatabase(); renderPicker(); } catch { $('searchResults').textContent = '機場資料暫時無法載入'; }
 }
 
-function rawText(record, kind) { return record?.rawOb || record?.rawTAF || record?.rawTaf || record?.raw || (kind === 'taf' && typeof record === 'string' ? record : ''); }
-async function fetchAviation(kind, icao) {
-  const url = `https://aviationweather.gov/api/data/${kind}?ids=${icao}&format=json${kind === 'metar' ? '&hours=2' : ''}`;
-  const routes = [url, `https://corsproxy.io/?${encodeURIComponent(url)}`, `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`];
-  for (const route of routes) {
-    try {
-      const response = await fetch(route, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
-      if (!response.ok) continue;
-      const data = await response.json();
-      if (Array.isArray(data) && rawText(data[0], kind)) return data[0];
-    } catch { /* try the next route */ }
-  }
-  if (kind === 'metar') {
-    try {
-      const response = await fetch(`https://metar.vatsim.net/metar.php?id=${icao}`, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+function rawText(record) { return record?.rawOb || record?.rawTAF || record?.rawTaf || record?.raw || ''; }
+function fetchMetar(icao, signal) {
+  const url = `https://aviationweather.gov/api/data/metar?ids=${icao}&format=json&hours=2`;
+  const parseJson = async response => {
+    const data = await response.json();
+    const record = Array.isArray(data) ? data.find(item => rawText(item)?.replace(/^(METAR|SPECI)\s+/, '').startsWith(icao)) : null;
+    return record ? { record } : null;
+  };
+  const routes = [
+    { url, parse: parseJson, source: 'AviationWeather · direct' },
+    { url: `https://corsproxy.io/?${encodeURIComponent(url)}`, parse: parseJson, source: 'AviationWeather · corsproxy.io' },
+    { url: `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`, parse: parseJson, source: 'AviationWeather · allorigins' },
+    { url: `https://metar.vatsim.net/metar.php?id=${icao}`, source: 'VATSIM', parse: async response => {
       const raw = (await response.text()).trim().replace(/^(METAR|SPECI)\s+/, '');
-      if (response.ok && raw.startsWith(icao)) return { rawOb: raw };
-    } catch { /* no METAR */ }
-  }
-  return null;
+      return raw.startsWith(icao) ? { record: { rawOb: raw } } : null;
+    } }
+  ];
+  return raceWeather(routes, 7000, { signal });
 }
 
 function parseMetar(raw, record) {
@@ -115,14 +135,20 @@ function parseMetar(raw, record) {
 }
 
 function cell(label, value) { const div = document.createElement('div'); div.className = 'cell'; const small = document.createElement('small'); small.textContent = label; const strong = document.createElement('strong'); strong.textContent = value; div.append(small, strong); return div; }
+function renderWeatherMeta() {
+  $('weatherAge').textContent = state.parsed
+    ? `觀測 ${age(state.parsed.observed)} · 來源 ${state.metarSource || '未知'}${state.metarIsCached ? ` · 快取 ${age(state.metarSavedAt)}` : ''}${state.metarError ? ' · 更新失敗' : ''}`
+    : state.metarError ? (state.metarError === 'no-data' ? '沒有 METAR' : 'METAR 擷取失敗') : '更新中…';
+  $('tafMeta').textContent = state.taf?.raw
+    ? `發布 ${state.taf.issued} · 來源 ${state.taf.source}${state.tafIsCached ? ` · 快取 ${age(state.tafSavedAt)}` : ''}${state.tafError ? ' · 更新失敗' : ''}` : '';
+}
 function renderWeather() {
-  const raw = rawText(state.metar, 'metar'); const parsed = raw ? parseMetar(raw, state.metar) : null;
+  const raw = rawText(state.metar); const parsed = raw ? parseMetar(raw, state.metar) : null;
   state.parsed = parsed;
-  $('rawMetar').textContent = raw || '沒有天氣資料';
-  $('rawTaf').textContent = !state.taf ? '載入中…' : state.taf.raw || (state.taf.error === 'no-taf' ? '此機場沒有 TAF' : 'TAF 擷取失敗');
-  $('tafMeta').textContent = state.taf?.raw ? `發布 ${state.taf.issued} · 來源 ${state.taf.source}` : '';
-  $('retryTaf').hidden = state.taf?.error !== 'fetch-failed';
-  $('weatherAge').textContent = parsed ? `觀測 ${age(parsed.observed)} · 更新 ${new Date().toLocaleTimeString('zh-TW')}` : '沒有 METAR';
+  $('rawMetar').textContent = raw || (state.metarError === 'no-data' ? '沒有天氣資料' : state.metarError ? 'METAR 擷取失敗' : '載入中…');
+  $('rawTaf').textContent = state.taf?.raw || (state.tafError === 'no-taf' ? '此機場沒有 TAF' : state.tafError ? 'TAF 擷取失敗' : '載入中…');
+  $('retryTaf').hidden = state.tafError !== 'fetch-failed';
+  renderWeatherMeta();
   const category = parsed && (parsed.vis != null || parsed.ceiling != null) ? flightCategory(parsed.vis, parsed.ceiling) : '—';
   $('flightCategory').textContent = category; $('flightCategory').className = `badge ${category}`;
   $('decodedGrid').hidden = !parsed;
@@ -140,12 +166,26 @@ function renderWeather() {
 }
 
 async function fetchWeather() {
+  state.weatherAbort?.abort();
+  const controller = new AbortController(); state.weatherAbort = controller;
   const request = ++state.weatherRequest, code = state.icao;
-  state.metar = null; state.taf = null; state.parsed = null; $('rawMetar').textContent = $('rawTaf').textContent = '載入中…'; $('tafMeta').textContent = ''; $('retryTaf').hidden = true;
-  renderWind(); renderNav();
+  state.metarError = state.tafError = null;
+  renderWeather();
   await Promise.all([
-    fetchAviation('metar', code).then(metar => { if (request === state.weatherRequest) { state.metar = metar; renderWeather(); } }),
-    fetchTaf(code).then(taf => { if (request === state.weatherRequest) { state.taf = taf; renderWeather(); } })
+    fetchMetar(code, controller.signal).then(result => {
+      if (request !== state.weatherRequest) return;
+      if (result.record) {
+        state.metar = result.record; state.metarSource = result.source; state.metarSavedAt = Date.now(); state.metarIsCached = false;
+        saveWeatherPart(code, 'metar', result);
+      } else state.metarError = result.error;
+      renderWeather();
+    }),
+    fetchTaf(code, controller.signal).then(result => {
+      if (request !== state.weatherRequest) return;
+      if (result.raw) { state.taf = result; state.tafSavedAt = Date.now(); state.tafIsCached = false; saveWeatherPart(code, 'taf', result); }
+      else state.tafError = result.error;
+      renderWeather();
+    })
   ]);
 }
 
@@ -224,12 +264,20 @@ $('airportSearch').oninput = renderPicker;
 $('editFavorites').onclick = () => { state.editFavorites = !state.editFavorites; $('editFavorites').textContent = state.editFavorites ? '完成' : '編輯'; renderPicker(); };
 $('restoreFavorites').onclick = () => { state.favorites = [...defaults]; save('navad-favorites', state.favorites); renderPicker(); };
 $('refreshWeather').onclick = fetchWeather;
-$('retryTaf').onclick = async () => { $('retryTaf').hidden = true; $('rawTaf').textContent = '載入中…'; const code = state.icao, result = await fetchTaf(code); if (code === state.icao) { state.taf = result; renderWeather(); } };
+$('retryTaf').onclick = async () => {
+  const code = state.icao, request = state.weatherRequest;
+  state.tafError = null; renderWeather();
+  const result = await fetchTaf(code);
+  if (code !== state.icao || request !== state.weatherRequest) return;
+  if (result.raw) { state.taf = result; state.tafSavedAt = Date.now(); state.tafIsCached = false; saveWeatherPart(code, 'taf', result); }
+  else state.tafError = result.error;
+  renderWeather();
+};
 $('procedureFilter').oninput = () => { renderProcedures('sids'); renderProcedures('stars'); };
 window.addEventListener('hashchange', route);
-setInterval(() => { if (!document.hidden) fetchWeather(); else $('weatherAge').textContent = state.parsed ? `觀測 ${age(state.parsed.observed)}` : '沒有 METAR'; }, 10 * 60 * 1000);
-setInterval(() => { if (state.parsed) $('weatherAge').textContent = `觀測 ${age(state.parsed.observed)}`; }, 60 * 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && state.parsed?.observed && Date.now() - state.parsed.observed > 10 * 60 * 1000) fetchWeather(); });
+setInterval(() => { if (!document.hidden) fetchWeather(); }, 10 * 60 * 1000);
+setInterval(renderWeatherMeta, 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - (state.metarSavedAt || 0) > 10 * 60 * 1000) fetchWeather(); });
 navigator.serviceWorker?.addEventListener('message', event => { if (event.data?.type === 'DATA_CACHE_FAILED') $('cacheStatus').textContent = '離線資料未快取'; });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 fetch('./airports-lite.json').then(r => r.json()).then(data => { state.lite = data; renderWeather(); }).catch(() => {});

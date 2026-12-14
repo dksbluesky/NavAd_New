@@ -1,3 +1,5 @@
+import { raceWeather } from './weather-race.js';
+
 export function parseNoaaTaf(text, icao, now = Date.now()) {
   const lines = text.trim().split(/\r?\n/);
   const stamp = lines[0]?.match(/^(\d{4})\/(\d{2})\/(\d{2})\s+(\d{2}):(\d{2})/);
@@ -15,45 +17,23 @@ const proxyRoutes = target => [
   ['allorigins', `https://api.allorigins.win/raw?url=${encodeURIComponent(target)}`]
 ];
 
-async function attempt(url, mode, icao, timeout = 4000) {
-  for (let retry = 0; retry < 2; retry++) {
-    try {
-      const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(timeout) });
-      if (response.status === 404) return { empty: true };
-      if (!response.ok) continue;
-      if (mode === 'api') {
-        const data = await response.json();
-        const record = Array.isArray(data) ? data[0] : null;
-        if (record?.rawTAF) {
-          if (record.issueTime && Date.now() - Date.parse(record.issueTime) > 48 * 3600_000) return { empty: true };
-          return { raw: record.rawTAF, issued: record.issueTime ? `${record.issueTime.slice(0, 16).replace('T',' ')} UTC` : '時間未知' };
-        }
-        if (Array.isArray(data) && data.length === 0) return { empty: true };
-      } else {
-        const parsed = parseNoaaTaf(await response.text(), icao);
-        if (parsed) return parsed;
-        return { empty: true };
-      }
-    } catch { /* one retry, then next route */ }
-  }
-  return null;
-}
-
-export async function fetchTaf(icao) {
+export async function fetchTaf(icao, signal) {
   const api = `https://aviationweather.gov/api/data/taf?ids=${icao}&format=json`;
   const noaa = `https://tgftp.nws.noaa.gov/data/forecasts/taf/stations/${icao}.TXT`;
-  let sawEmpty = false;
+  const parseApi = async response => {
+    const data = await response.json();
+    const record = Array.isArray(data) ? data.find(item => item.icaoId === icao) : null;
+    if (!record?.rawTAF || (record.issueTime && Date.now() - Date.parse(record.issueTime) > 48 * 3600_000)) return null;
+    return { raw: record.rawTAF, issued: record.issueTime ? `${record.issueTime.slice(0, 16).replace('T', ' ')} UTC` : '時間未知' };
+  };
+  const parseNoaa = async response => parseNoaaTaf(await response.text(), icao);
   const routes = [
-    ...proxyRoutes(api).map(([name,url]) => [url, 'api', `AviationWeather · ${name}`]),
-    [noaa, 'noaa', 'NOAA tgftp · direct'],
-    ...proxyRoutes(noaa).map(([name,url]) => [url, 'noaa', `NOAA tgftp · ${name}`]),
-    [`https://proxy.cors.dev/${api}`, 'api', 'AviationWeather · proxy.cors.dev'],
-    [`https://proxy.cors.dev/${noaa}`, 'noaa', 'NOAA tgftp · proxy.cors.dev']
+    ...proxyRoutes(api).map(([name,url]) => ({ url, parse: parseApi, source: `AviationWeather · ${name}` })),
+    { url: noaa, parse: parseNoaa, source: 'NOAA tgftp · direct' },
+    ...proxyRoutes(noaa).map(([name,url]) => ({ url, parse: parseNoaa, source: `NOAA tgftp · ${name}` })),
+    { url: `https://proxy.cors.dev/${api}`, parse: parseApi, source: 'AviationWeather · proxy.cors.dev' },
+    { url: `https://proxy.cors.dev/${noaa}`, parse: parseNoaa, source: 'NOAA tgftp · proxy.cors.dev' }
   ];
-  for (const [url, mode, source] of routes) {
-    const result = await attempt(url, mode, icao);
-    if (result?.raw) return { ...result, source };
-    if (result?.empty) sawEmpty = true;
-  }
-  return { raw: null, source: null, issued: null, error: sawEmpty ? 'no-taf' : 'fetch-failed' };
+  const result = await raceWeather(routes, 9000, { signal });
+  return result.error ? { raw: null, source: null, issued: null, error: result.error === 'no-data' ? 'no-taf' : 'fetch-failed' } : result;
 }
