@@ -1,9 +1,22 @@
 export const norm = degrees => ((degrees % 360) + 360) % 360;
+export const angleDiff = (a, b) => Math.abs(norm(a - b + 180) - 180);
 
 export function windComponents(runwayHeading, windFrom, speed) {
   if (![runwayHeading, windFrom, speed].every(Number.isFinite)) return null;
   const angle = (windFrom - runwayHeading) * Math.PI / 180;
   return { headwind: speed * Math.cos(angle), crosswind: speed * Math.sin(angle) };
+}
+
+export function recommendRunway(runwayHeadings, windFrom, windSpeed) {
+  const entries = Object.entries(runwayHeadings || {}).filter(([, h]) => Number.isFinite(h));
+  if (!Number.isFinite(windFrom) || !Number.isFinite(windSpeed) || windSpeed <= 0) {
+    return { recommended: null, ranked: entries.map(([runway, heading]) => ({ runway, heading, wind: null })) };
+  }
+  const ranked = entries.map(([runway, heading]) => ({
+    runway, heading, wind: windComponents(heading, windFrom, windSpeed)
+  })).sort((a, b) => (b.wind.headwind - a.wind.headwind) || (Math.abs(a.wind.crosswind) - Math.abs(b.wind.crosswind)));
+  const best = ranked.find(r => r.wind.headwind >= -0.1);
+  return { recommended: best ? best.runway : null, ranked };
 }
 
 export function densityAltitude(elevationFeet, qnhHpa, oatC) {
