@@ -132,6 +132,9 @@ input::placeholder { color:#dceefb; opacity:1; }
 .best { color:#bdf1c9; }
 .tailwind,.warning { color:#ffd2d2; }
 .runways button.selected { background:#0d674b; color:#fff; border-color:#35a852; }
+.runways button.best small { color:#bdf1c9; }
+.runways button.tailwind small { color:#ffd2d2; }
+.rec-badge { display:inline-block; margin-left:6px; padding:2px 6px; border-radius:5px; background:#0e7a3d; color:#fff; font-size:11px; font-weight:700; vertical-align:middle; }
 .course { color:#bdf1c9; }
 .tabs { background:#155a94; border-color:#6ca5d0; box-shadow:0 -3px 12px #103d6855; }
 .tabs a.active { border-color:#f2a541; }

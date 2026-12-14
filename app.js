@@ -1,4 +1,4 @@
-import { windComponents, densityAltitude, flightCategory, bearingDistance } from './logic.js';
+import { windComponents, densityAltitude, flightCategory, bearingDistance, recommendRunway, angleDiff } from './logic.js';
 import { initHolding } from './holding.js';
 import { fetchTaf } from './taf.js';
 import { raceWeather } from './weather-race.js';
@@ -11,7 +11,7 @@ const defaults = ['RCTP','RCSS','RCKH','RCMQ','KNZY','KNKX','RJTT','RJAA','RKSS'
 const taiwan = ['RCTP','RCSS','RCKH','RCMQ','RCNN','RCFN','RCYU','RCBS','RCQC','RCKU','RCMT','RCFG','RCDC','RCCM','RCWA'];
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 const save = (key, value) => localStorage.setItem(key, JSON.stringify(value));
-const state = { icao: read('navad-airport', 'RCTP'), cachedName: read('navad-airport-name', null), favorites: read('navad-favorites', defaults), recents: read('navad-recents', []), airport: null, database: null, databasePromise: null, lite: {}, navaids: null, metar: null, taf: null, selectedRunway: null, editFavorites: false, weatherRequest: 0 };
+const state = { icao: read('navad-airport', 'RCTP'), cachedName: read('navad-airport-name', null), favorites: read('navad-favorites', defaults), recents: read('navad-recents', []), airport: null, database: null, databasePromise: null, lite: {}, navaids: null, metar: null, taf: null, selectedRunway: null, manualRunway: null, recommendedWindFrom: null, editFavorites: false, weatherRequest: 0 };
 state.metarError = state.tafError = null;
 state.weatherAbort = null;
 const cleanIcao = s => String(s || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
@@ -57,7 +57,8 @@ function setAirport(code) {
   state.recents = [state.icao, ...state.recents.filter(c => c !== state.icao)].slice(0, 8); save('navad-recents', state.recents);
   state.airport = state.database?.find(a => a.code === state.icao) || null;
   if (state.airport) { state.cachedName = { code: state.icao, name: state.airport.name }; save('navad-airport-name', state.cachedName); }
-  state.selectedRunway = state.airport?.runways[0] || null;
+  state.manualRunway = null; state.recommendedWindFrom = null;
+  state.selectedRunway = state.airport?.runways[0] || runwayList()[0] || null;
   $('airportCode').textContent = $('wxAirport').textContent = state.icao;
   $('airportName').textContent = airportName(state.icao);
   renderPicker(); renderWeather(); fetchWeather();
@@ -180,6 +181,7 @@ function renderWeather() {
     forecast.groups.forEach(group => { const section = document.createElement('section'); section.className = 'taf-group'; const title = document.createElement('strong'); title.textContent = `${group.kind}${group.probability ? ` ${group.probability}%` : ''} · ${new Date(group.start).toLocaleString('zh-TW', { timeZone:'UTC', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false })}Z`;
       section.append(title); group.conditions.rows.forEach(row => { const p = document.createElement('p'); const code = document.createElement('code'); code.textContent = row.code; p.append(code, document.createTextNode(`  ${row.text}`)); section.append(p); }); $('tafDecoded').append(section); });
   }
+  syncRecommendedRunway();
   renderWind(); renderNav();
 }
 
@@ -225,6 +227,23 @@ function compassWindText(rwy, w) {
   const cross = `Crosswind ${fmt(Math.abs(w.crosswind))} kt${w.crosswind > 0.1 ? ' 右' : w.crosswind < -0.1 ? ' 左' : ''}`;
   return `RWY ${rwy} ${dir} ${fmt(Math.abs(w.headwind))} kt · ${cross}`;
 }
+function syncRecommendedRunway() {
+  const headings = state.lite[state.icao]?.runways || {};
+  const rec = recommendRunway(headings, state.parsed?.windFrom, state.parsed?.windSpeed);
+  if (state.manualRunway && state.recommendedWindFrom != null && state.parsed?.windFrom != null && angleDiff(state.parsed.windFrom, state.recommendedWindFrom) >= 30) {
+    state.manualRunway = null;
+  }
+  const all = runwayList();
+  if (state.manualRunway && all.includes(state.manualRunway)) {
+    state.selectedRunway = state.manualRunway;
+  } else if (rec.recommended) {
+    state.selectedRunway = rec.recommended;
+    state.recommendedWindFrom = state.parsed.windFrom;
+  } else {
+    state.selectedRunway = all.includes(state.selectedRunway) ? state.selectedRunway : (all[0] || null);
+  }
+  return rec;
+}
 function renderWind() {
   const all = runwayList(), runway = state.selectedRunway || all[0], heading = state.lite[state.icao]?.runways?.[runway];
   renderWindChart($('windDiagram'), heading, state.decoded?.wind);
@@ -252,7 +271,7 @@ function parseCsv(text) {
 }
 async function loadNavaids() { if (state.navaids) return state.navaids; const r = await fetch('./navaids.csv'); if (!r.ok) throw Error('導航台資料無法載入'); state.navaids = parseCsv(await r.text()).filter(n => /VOR|TACAN|DME|NDB/.test(n.type)); return state.navaids; }
 async function enterNav() {
-  try { await Promise.all([loadDatabase(), loadNavaids()]); state.airport = state.database.find(a => a.code === state.icao) || null; state.selectedRunway = state.airport?.runways[0] || null; renderNav(); }
+  try { await Promise.all([loadDatabase(), loadNavaids()]); state.airport = state.database.find(a => a.code === state.icao) || null; syncRecommendedRunway(); renderNav(); renderWind(); }
   catch (e) { $('navLoading').hidden = false; $('navLoading').textContent = e.message; }
 }
 function renderNavaids() {
@@ -284,11 +303,33 @@ function renderProcedures(kind) {
 }
 function renderNav() {
   if (!$('nav').hidden && !state.database) return;
-  const buttons = $('runwayButtons'); buttons.replaceChildren();
-  if (!state.airport) { buttons.textContent = '沒有導航資料'; $('ilsPanel').textContent = '沒有導航資料'; $('navaidsTable').textContent = '沒有導航資料'; return; }
-  const winds = state.airport.runways.map(runwayWind); const best = Math.max(...winds.filter(Boolean).map(w => w.headwind));
-  state.airport.runways.forEach((runway, i) => { const button = document.createElement('button'); button.type = 'button'; button.className = `${runway === state.selectedRunway ? 'selected ' : ''}${winds[i]?.headwind < -.1 ? 'tailwind' : winds[i] && Math.abs(winds[i].headwind-best)<.1 ? 'best' : ''}`;
-    const label = document.createElement('strong'); label.textContent = runway; const sub = document.createElement('small'); sub.textContent = winds[i] ? `${windLabel(winds[i])}${Math.abs(winds[i].headwind-best)<.1 ? ' · 最佳' : ''}` : ''; button.append(label, sub); button.onclick = () => { state.selectedRunway = runway; renderNav(); renderWind(); }; buttons.append(button); });
+  const buttons = $('runwayButtons'), note = $('runwayNote'); buttons.replaceChildren();
+  if (!state.airport) { buttons.textContent = '沒有導航資料'; $('ilsPanel').textContent = '沒有導航資料'; $('navaidsTable').textContent = '沒有導航資料'; note.hidden = true; return; }
+  const headings = state.lite[state.icao]?.runways || {};
+  const rec = recommendRunway(headings, state.parsed?.windFrom, state.parsed?.windSpeed);
+  const order = rec.recommended
+    ? rec.ranked.map(r => r.runway).filter(r => state.airport.runways.includes(r)).concat(state.airport.runways.filter(r => !rec.ranked.some(x => x.runway === r)))
+    : state.airport.runways;
+  order.forEach(runway => {
+    const w = runwayWind(runway), isRec = runway === rec.recommended;
+    const button = document.createElement('button'); button.type = 'button';
+    button.className = `${runway === state.selectedRunway ? 'selected ' : ''}${w?.headwind < -0.1 ? 'tailwind' : w ? 'best' : ''}`;
+    const label = document.createElement('strong'); label.textContent = runway;
+    if (isRec) { const badge = document.createElement('span'); badge.className = 'rec-badge'; badge.textContent = '建議跑道 / Recommended'; label.append(badge); }
+    const sub = document.createElement('small'); sub.textContent = w ? windLabel(w) : '';
+    button.append(label, sub);
+    button.onclick = () => { state.manualRunway = runway; state.selectedRunway = runway; state.recommendedWindFrom = state.parsed?.windFrom ?? null; renderNav(); renderWind(); };
+    buttons.append(button);
+  });
+  if (!rec.recommended) {
+    note.hidden = false; note.className = 'note'; note.textContent = '無風資料，無法建議跑道';
+  } else if (state.manualRunway && state.selectedRunway !== rec.recommended) {
+    const selW = runwayWind(state.selectedRunway);
+    note.hidden = false; note.className = 'note warning';
+    note.textContent = `目前選擇 ${state.selectedRunway}${selW && selW.headwind < -0.1 ? ' 為順風' : ''}，建議 ${rec.recommended}`;
+  } else {
+    note.hidden = true; note.textContent = '';
+  }
   const ils = state.airport.ils_data?.[state.selectedRunway]; const panel = $('ilsPanel'); panel.replaceChildren();
   if (!ils) panel.textContent = `${state.selectedRunway} · 沒有 ILS`;
   else { const pair = document.createElement('div'); pair.className = 'ils'; pair.innerHTML = '<div><small>ILS 頻率</small><div class="freq"></div></div><div><small>Course</small><div class="freq course"></div></div>'; pair.querySelector('.freq').textContent = ils.freq; pair.querySelector('.course').textContent = `${ils.crs}°`; const meta = document.createElement('p'); meta.textContent = `${ils.ident} · Glide slope ${ils.gs == null ? '—' : `${ils.gs}°`}`; panel.append(pair, meta); }
