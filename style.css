@@ -79,9 +79,11 @@ summary { cursor: pointer; font-weight: 700; }
 #tafTimeline[hidden] { display: none; }
 #trafficPattern { margin-bottom: 12px; }
 #trafficPattern>summary { font-size: 18px; }
-.pattern-controls { display: flex; align-items: end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 16px 0; }
-.pattern-controls label { display: flex; align-items: center; gap: 8px; }
-.pattern-controls input { width: 90px; }
+.pattern-controls { display: grid; gap: 10px; margin: 16px 0; }
+.pattern-inputs { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.pattern-inputs label { display: flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 13px; }
+.pattern-inputs input { width: 56px; min-width: 0; min-height: 38px; padding: 6px 4px; font-size: 13px; text-align: center; }
+@media(max-width:480px) { .pattern-inputs { gap: 3px; } .pattern-inputs label { gap: 2px; font-size: 11px; } .pattern-inputs input { width: 43px; padding: 4px 2px; font-size: 12px; } }
 .pattern-controls button[aria-pressed="true"] { color: #fff; background: #145b9a; border-color: #145b9a; }
 #patternFallback { max-width: 520px; margin: 12px auto; }
 #patternFallback[hidden],#patternMap[hidden] { display: none; }
