@@ -9,6 +9,7 @@ const layers = { pattern: true, ils: false, navaids: false, wind: false };
 const legNames = ['Upwind','Crosswind','Downwind','Base','Final'];
 let context, map, leaflet, layerGroups = {}, mapKey = '', loadPromise;
 let side = read('navad-pattern-side', 'LEFT'), tas = Number(read('navad-pattern-tas', 250));
+let patLength = Number(read('navad-pattern-length', 2)), patWidth = Number(read('navad-pattern-width', 2.5));
 
 function showFallback(message) {
   $('patternMap').hidden = true;
@@ -32,9 +33,9 @@ function fallback(geometry) {
     : [[108,99],[142,37],[238,128],[142,228],[108,169]];
   positions.forEach(([x,y],i) => svg(root, 'text', { x, y, fill:'#fff', 'font-size':11, 'font-family':'ui-monospace,monospace' }, legNames[i]+' '+Math.round(headings[i])+'°M'));
 }function legs(geometry, wind) {
-  const labels=['Upwind','Crosswind','Downwind','Base']; const root=$('patternLegs'); root.replaceChildren();
+  const labels=['Upwind','Crosswind','Downwind','Base','Final']; const root=$('patternLegs'); root.replaceChildren();
   const table=document.createElement('table'); table.className='legs-table'; const head=document.createElement('tr'); ['航段','航跡 °M','修正航向 °M','地速 kt'].forEach(s=>{const th=document.createElement('th');th.textContent=s;head.append(th);});table.append(head);
-  geometry.headings.forEach((track,i)=>{const calc=windCorrection(track,tas,wind?.windFrom,wind?.windSpeed),tr=document.createElement('tr'); [labels[i],Math.round(track),calc?Math.round(calc.heading):'—',calc?Math.round(calc.groundSpeed):'—'].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.append(td);});table.append(tr);});root.append(table);
+  [...geometry.headings, geometry.headings[0]].forEach((track,i)=>{const calc=windCorrection(track,tas,wind?.windFrom,wind?.windSpeed),tr=document.createElement('tr'); [labels[i],Math.round(track),calc?Math.round(calc.heading):'—',calc?Math.round(calc.groundSpeed):'—'].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.append(td);});table.append(tr);});root.append(table);
 }
 function loadLeaflet() {
   if (loadPromise) return loadPromise;
@@ -45,7 +46,7 @@ function patternLayer(data) {
   const items = [leaflet.polyline(geometry.points, { color:'#35a852', weight:4 }),
     leaflet.circleMarker([place.lat,place.lon], { radius:5, color:'#fff' })];
   for (let i=0; i<5; i++) {
-    const p=geometry.points[i], q=geometry.points[i+1], midpoint=[(p[0]+q[0])/2,(p[1]+q[1])/2];
+    const p=geometry.points[i], q=geometry.points[i+1], mid=[(p[0]+q[0])/2,(p[1]+q[1])/2], outward=headings[i]+(side==='LEFT'?90:-90), midpoint=destination(mid[0],mid[1],outward,0.38);
     items.push(leaflet.marker(midpoint, { interactive:false, icon:leaflet.divIcon({
       className:'pattern-leg-label', html:legNames[i]+' '+Math.round(headings[i])+'°M',
       iconSize:[104,20], iconAnchor:[52,10]
@@ -135,12 +136,13 @@ async function updateMap(data, reset=false) {
     if(!navigator.onLine)showFallback('離線：顯示 SVG 航線示意圖。');
   } catch { showFallback('地圖無法載入；顯示 SVG 航線示意圖。'); }
 }export function initPattern(getContext) {
-  context=getContext;side=side==='RIGHT'?'RIGHT':'LEFT';tas=Math.max(120,Math.min(350,Number.isFinite(tas)?tas:250));$('patternTas').value=tas;
-  const redraw=()=>updatePattern();$('patternLeft').onclick=()=>{side='LEFT';save('navad-pattern-side',side);redraw();};$('patternRight').onclick=()=>{side='RIGHT';save('navad-pattern-side',side);redraw();};$('patternTas').onchange=()=>{tas=Math.max(120,Math.min(350,Number($('patternTas').value)||250));$('patternTas').value=tas;save('navad-pattern-tas',tas);redraw();};
+  context=getContext;side=side==='RIGHT'?'RIGHT':'LEFT';tas=Math.max(120,Math.min(350,Number.isFinite(tas)?tas:250));$('patternTas').value=tas;patLength=Math.max(1,Math.min(4,Number.isFinite(patLength)?patLength:2));patWidth=Math.max(1.5,Math.min(3.5,Number.isFinite(patWidth)?patWidth:2.5));$('patternLength').value=patLength;$('patternWidth').value=patWidth;
+  const redraw=()=>updatePattern();$('patternLeft').onclick=()=>{side='LEFT';save('navad-pattern-side',side);redraw();};$('patternRight').onclick=()=>{side='RIGHT';save('navad-pattern-side',side);redraw();};$('patternTas').onchange=()=>{tas=Math.max(120,Math.min(350,Number($('patternTas').value)||250));$('patternTas').value=tas;patLength=Math.max(1,Math.min(4,Number.isFinite(patLength)?patLength:2));patWidth=Math.max(1.5,Math.min(3.5,Number.isFinite(patWidth)?patWidth:2.5));$('patternLength').value=patLength;$('patternWidth').value=patWidth;save('navad-pattern-tas',tas);redraw();};
+  $('patternLength').onchange=()=>{patLength=Math.max(1,Math.min(4,Number($('patternLength').value)||2));$('patternLength').value=patLength;save('navad-pattern-length',patLength);redraw();};$('patternWidth').onchange=()=>{patWidth=Math.max(1.5,Math.min(3.5,Number($('patternWidth').value)||2.5));$('patternWidth').value=patWidth;save('navad-pattern-width',patWidth);redraw();};
   document.querySelectorAll('[data-layer]').forEach(box=>box.onchange=()=>{layers[box.dataset.layer]=box.checked;redraw();});$('trafficPattern').ontoggle=redraw;$('patternReset').onclick=()=>updateMap(currentData(),true);
 }
-function currentData() { const c=context?.(),place=c?.place,trueHeading=place?.runways?.[c?.runway],basis=magneticRunwayHeading(c?.ils?.crs,Number(trueHeading),c?.variation,c?.runway);if(!basis||!Number.isFinite(place?.lat)||!Number.isFinite(place?.lon))return null;const heading=basis.heading;return {...c,place,heading,basis:basis.basis,geometry:patternGeometry(place.lat,place.lon,heading,side,tas)}; }
+function currentData() { const c=context?.(),place=c?.place,trueHeading=place?.runways?.[c?.runway],basis=magneticRunwayHeading(c?.ils?.crs,Number(trueHeading),c?.variation,c?.runway);if(!basis||!Number.isFinite(place?.lat)||!Number.isFinite(place?.lon))return null;const heading=basis.heading;return {...c,place,heading,basis:basis.basis,geometry:patternGeometry(place.lat,place.lon,heading,side,tas,patLength,patWidth)}; }
 export function updatePattern() {
-  const data=currentData();if(!data)return;const {heading,geometry,wind}=data;$('patternLeft').setAttribute('aria-pressed',side==='LEFT');$('patternRight').setAttribute('aria-pressed',side==='RIGHT');$('patternInfo').textContent=`${data.runway} ${heading.toFixed(1)}°M · ${data.basis} · ${side} · TAS ${tas} kt · 30° bank 轉彎半徑 ${geometry.radius.toFixed(2)} NM（直徑 ${(geometry.radius*2).toFixed(2)} NM）`;
+  const data=currentData();if(!data)return;const {heading,geometry,wind}=data;$('patternLeft').setAttribute('aria-pressed',side==='LEFT');$('patternRight').setAttribute('aria-pressed',side==='RIGHT');$('patternInfo').textContent=`${data.runway} ${heading.toFixed(1)}°M · ${data.basis} · ${side} · TAS ${tas} kt · 長度 ${geometry.length} NM（跑道尾端外）· 寬度 ${geometry.width} NM`;
   fallback(geometry);legs(geometry,wind);updateMap(data);
 }

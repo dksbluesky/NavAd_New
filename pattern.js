@@ -27,8 +27,14 @@ export function destination(lat, lon, bearing, distanceNm) {
   const l2 = l + Math.atan2(Math.sin(b)*Math.sin(angular)*Math.cos(p), Math.cos(angular)-Math.sin(p)*Math.sin(p2));
   return [p2 * 180/Math.PI, ((l2 * 180/Math.PI + 540) % 360) - 180];
 }
-export function patternGeometry(lat, lon, heading, side, tas) {
-  const radius = turnRadiusNm(tas), width = Math.max(1, radius * 2), length = Math.max(2, radius * 3), headings = patternHeadings(heading, side);
-  const start = [lat, lon], upwind = destination(...start, headings[0], length), cross = destination(...upwind, headings[1], width), downwind = destination(...cross, headings[2], length * 2), base = destination(...downwind, headings[3], width), final = destination(...base, headings[0], length);
+// lengthNm: turn point distance beyond the runway end (departure end for
+// upwind, approach end for final). Airport center to runway end is
+// approximated as 0.8 NM (half of a ~3,000 m runway).
+// widthNm: downwind offset from runway centerline.
+export function patternGeometry(lat, lon, heading, side, tas, lengthNm = 2, widthNm = 2.5) {
+  const radius = turnRadiusNm(tas), headings = patternHeadings(heading, side);
+  const length = Math.max(1, Math.min(4, lengthNm)), width = Math.max(1.5, Math.min(3.5, widthNm));
+  const ext = length + 0.8;
+  const start = [lat, lon], upwind = destination(...start, headings[0], ext), cross = destination(...upwind, headings[1], width), downwind = destination(...cross, headings[2], ext * 2), base = destination(...downwind, headings[3], width), final = destination(...base, headings[0], ext);
   return { radius, width, length, headings, points: [start, upwind, cross, downwind, base, final] };
 }

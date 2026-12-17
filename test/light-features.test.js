@@ -42,7 +42,7 @@ test('250 kt and 30 degree bank produce about 1.58 NM radius and 3.16 NM diamete
 });
 test('shell version v11 uses network-first with cache fallback and leaves database cache-first', async () => {
   const source = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(source, /navad-shell-v11/);
+  assert.match(source, /navad-shell-v12/);
   assert.ok(!source.split('const shellFiles = ')[1].split(';')[0].includes('database.json'));
   const handlers = {}, cached = { kind:'cached' }, fresh = { ok:true, kind:'network', clone(){return this;} }, put=[];
   const cache = { match:async()=>cached, put:async(request,response)=>put.push(response) };
